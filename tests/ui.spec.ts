@@ -58,6 +58,20 @@ test('Home, flashcards and page headings scale down on phones', async ({ page: p
   await p.goto('/settings')
   await checkSizes({ '.page h1': [36, 26], '.page h2': [22, 19] })
 })
+test('Flashcard questions and answers use the full width inside the padding', async ({ page: p }) => {
+  await p.getByText('Start review').click()
+  await p.getByText('Show answer').click()
+  const card = p.locator('.review .question')
+  for (const width of [1440, 390, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    const contentWidth = await card.locator('header').evaluate((el) => el.clientWidth)
+    await expect(card.locator('h2')).toHaveCSS('text-wrap', 'wrap')
+    for (const selector of ['h2', 'p']) {
+      const text = card.locator(selector).first()
+      expect(await text.evaluate((el) => el.clientWidth)).toBe(contentWidth)
+    }
+  }
+})
 test('Note titles and Markdown use responsive font sizes', async ({ page: p }) => {
   await p.goto('/library/new')
   await p.getByLabel('Title').fill('Font sizes')

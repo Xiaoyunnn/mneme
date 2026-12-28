@@ -1266,8 +1266,10 @@ form:not(.capture) {
   border: 1px solid var(--border);
   margin: 10px 0 34px;
 }
-.question h2 {
+.page .question h2 {
   text-wrap: balance;
+}
+.question h2 {
   letter-spacing: -0.016em;
   font-size: 1.4375rem;
   margin: 18px 0 20px;
@@ -1275,8 +1277,10 @@ form:not(.capture) {
 .question hr {
   margin-bottom: 21px;
 }
-.question p {
+.page .question p {
   max-width: 31ch;
+}
+.question p {
   margin: 12px 0 32px;
   line-height: 1.62;
   white-space: pre-wrap;
@@ -1639,11 +1643,6 @@ form:not(.capture) {
   }
   .review .question h2 {
     font-size: 1.3125rem;
-    max-width: 16ch;
-    text-wrap: pretty;
-  }
-  .review .question p {
-    max-width: 28ch;
   }
   .question small {
     font-size: 0.67rem;
