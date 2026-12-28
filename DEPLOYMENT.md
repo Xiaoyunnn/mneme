@@ -37,7 +37,7 @@ select schemaname,tablename,policyname,roles from pg_policies
 select id,public,file_size_limit from storage.buckets where id='attachments';
 select owner from public.vault;
 select grantee,routine_name from information_schema.routine_privileges
- where routine_name in ('commit_vault','reserve','settle','claim','find_notes')
+ where routine_name in ('commit_vault','reserve','settle','claim','find_notes','initial_import')
  and grantee in ('anon','authenticated','PUBLIC');
 ```
 
@@ -90,6 +90,57 @@ from auth.users order by created_at desc;
 ```
 
 **Remote change.** Replace the placeholder in [scripts/bootstrap.sql](scripts/bootstrap.sql) in the SQL editor and execute it. The function checks confirmed Google identity, and the singleton constraint prevents a second owner. Put exactly that UUID in Netlify `MNEME_OWNER_ID`. Disable additional signups in Supabase Auth and redeploy. The owner should see an empty Today. Test again signed out and with a second authenticated test session. Use that session's browser developer console to verify `/api/mneme` refuses sync, search, usage and restore. Direct authenticated REST selects on vault and ledger must return no rows. Storage downloads with the second token must fail even given the full object name. Remove unneeded test sessions. If the owner gets 403, compare the UUID, the site's Supabase URL and the single vault owner. Do not relax RLS.
+
+## One-time import and production build
+
+Run this locally after the locked-down site, Google login and administrator bootstrap above. Keep the vault unused until import. Even saving preferences or starting a review makes the vault ineligible. If you plan to use the automated importer, skip the manual restore below. Keep the reviewed application code on the connected `main` branch. The hook builds that branch, so local unpushed changes are excluded.
+
+### Offline validation
+
+Keep the matching version 1 files in `~/Mneme-Import/Mneme.json` and `~/Mneme-Import/Mneme.zip`, outside this checkout. The script reads no other files from that folder. From the repository root run
+
+```sh
+npm run deploy:initial
+# Alternative directory
+npm run deploy:initial -- --dry-run --backup "/absolute/path/to/backup"
+```
+
+Both forms are offline. Check the reported counts. Validation checks the schema, unique IDs, captured originals, note relationships, active card evidence, Markdown contents and attachment presence and sizes. It cannot authenticate a tampered backup. Use your own trusted export.
+
+### Administrator setup
+
+1. Verify that the Netlify site's Production variables point to the same Supabase reference and owner as the local deployment configuration. Keep AI, Telegram, delivery and the mirror off until you inspect the restored data.
+2. **Remote configuration change.** In the connected Netlify project create a [build hook](https://docs.netlify.com/build/configure-builds/build-hooks/) for `main`. Confirm it is the production branch. Anyone with this URL can trigger builds. Never commit it or put it in browser variables.
+3. On macOS, Linux or WSL, create the private configuration once. Use the WSL Linux home directory for Unix permissions.
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/mneme"
+cp -n scripts/deploy.example.env "$HOME/.config/mneme/deploy.env"
+chmod 600 "$HOME/.config/mneme/deploy.env"
+```
+
+Fill the four fields in that file using a private editor. Use the canonical `https://PROJECT_REF.supabase.co` URL, a backend `sb_secret_…` key from this project, the verified owner UUID and the complete Netlify hook URL without parameters. Keep these outside the backup and the repo. The runner ignores the checkout's `.env` and `.local/env`. Authenticate the pinned Supabase CLI with `npx supabase login`. Review the target and pending migrations with the migration dry run above.
+
+### Apply only when ready for production
+
+**Remote writes and a production build.** Replace the reference below with the exact project you just verified. Use the same `--backup` directory as in the dry run if you changed it.
+
+```sh
+npm run deploy:initial -- --apply --project-ref YOUR_CONFIRMED_PROJECT_REF
+```
+
+The runner checks the project URL and verified Google account, applies pending migrations without seeds or Vault secrets, then checks the bound owner again inside PostgreSQL. The CLI uses an isolated temporary copy of the migration files. Private attachments, if present, are uploaded without overwriting existing objects and downloaded for a byte comparison. The database locks the owner row and commits the snapshot, search documents, review schedule, sync changes and receipt together. AI, Telegram and daily delivery are forced off on first import. No model calls, webhook registration or messages are part of this command.
+
+Once the database confirms success the runner posts an empty JSON object to the build hook for `main`. No backup, tokens or notes are sent in the hook payload. Check Netlify → Deploys for the final build result. A successful request only confirms that Netlify accepted the build. Open the site as owner, check collections, search a known bilingual note, inspect its original and check the review count. The administrator can verify the receipt in the Supabase SQL editor.
+
+```sql
+select owner, imported_at, notes, cards from public.initial_imports;
+```
+
+**Recovery.** An identical rerun skips the entire data import and requests another build, preserving subsequent edits and grades. A different package or a previously used vault without a matching receipt stops before the hook. Never delete the receipt or reset the database to clear that error. For an existing library use the app's ZIP preview and conflict choices for Markdown instead. It will not merge review history.
+
+If the RPC is unavailable immediately after migration, wait for the API schema refresh and retry the same package. An interrupted file upload may leave private objects, which a retry checks before committing. If Netlify fails after the import, retry the deploy in Netlify without reimporting. Rotate or revoke the temporary deployment key and hook when finished if they were created solely for this step. Leave the site's own function key active.
 
 ## Telegram and scheduled work
 

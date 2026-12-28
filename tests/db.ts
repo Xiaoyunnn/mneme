@@ -3,6 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { receive, daily } from '../server/telegram'
 import type { Work } from '../server/db'
+import { prepare } from '../scripts/initial-import'
+import { pack } from '../shared/portable'
 import { seed } from '../shared/seed'
 import { uid, allowed, searchText, dispatch, current, schema } from '../shared/core'
 // Always create a fresh ephemeral database on the loopback test port.
@@ -27,7 +29,7 @@ try {
     if (!(await a.query('select 1 from pg_roles where rolname=$1', [name])).rowCount)
       await a.query('create role ' + name)
   await a.query(`create schema extensions;create schema auth;create schema storage;
-create table auth.users(id uuid primary key);
+create table auth.users(id uuid primary key,email_confirmed_at timestamptz,raw_app_meta_data jsonb,deleted_at timestamptz);
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit int,allowed_mime_types text[]);
 create table storage.objects(bucket_id text,name text);
@@ -41,7 +43,7 @@ grant select,insert on storage.objects to authenticated;`)
     s = seed()
   s.prefs.ai = s.prefs.ask = s.prefs.index = true
   s.prefs.daily = 10
-  await a.query('insert into auth.users values($1),($2)', [o, other])
+  await a.query('insert into auth.users(id) values($1),($2)', [o, other])
   await a.query('insert into vault(owner) values($1)', [o])
   const projection = s.notes.map((n) => ({
     id: n.id,
@@ -167,6 +169,71 @@ grant select,insert on storage.objects to authenticated;`)
   assert(await save(backup, 0, []))
   assert.deepEqual(await read(), backup)
   assert.equal((await a.query('select count(*) from ledger')).rows[0].count, initial.rows[0].count)
+  const bundle = prepare(
+    Buffer.from(JSON.stringify({ version: 1, state: backup })),
+    Buffer.from(await pack(backup, async () => new Blob())),
+  )
+  const attempt = async (
+    client: pg.Client,
+    owner = o,
+    fp = bundle.fingerprint,
+    snapshot: typeof s | null = bundle.state,
+    docs = bundle.projection,
+  ) =>
+    (
+      await client.query('select public.initial_import($1,$2,$3,$4) status', [
+        owner,
+        fp,
+        snapshot,
+        snapshot ? JSON.stringify(docs) : null,
+      ])
+    ).rows[0].status
+  for (const role of ['anon', 'authenticated']) {
+    await a.query('set role ' + role)
+    await assert.rejects(attempt(a), /permission denied/)
+    await a.query('reset role')
+  }
+  assert.equal(await attempt(a), 'owner_mismatch')
+  await a.query(
+    `update auth.users set email_confirmed_at=now(),raw_app_meta_data='{"provider":"google"}'`,
+  )
+  assert.equal(await attempt(a, other), 'owner_mismatch')
+  assert.equal(await attempt(a), 'occupied')
+  await a.query('truncate schedule_cards,documents,chunks,changes; update vault set body=null,rev=0')
+  await a.query('set role service_role')
+  await b.query('set role service_role')
+  assert.equal(await attempt(a, o, bundle.fingerprint, null), 'ready')
+  const broken = structuredClone(bundle.projection)
+  broken[0].id = uid()
+  await assert.rejects(attempt(a, o, bundle.fingerprint, bundle.state, broken), /verification failed/)
+  assert.equal(await attempt(a, o, bundle.fingerprint, null), 'ready')
+  const imports = await Promise.all([attempt(a), attempt(b)])
+  assert.deepEqual(imports.sort(), ['already_imported', 'imported'])
+  await a.query('reset role')
+  await b.query('reset role')
+  assert.deepEqual(await read(), bundle.state)
+  const before = await read()
+  const edited = dispatch(before, {
+    op: 'save',
+    id: before.notes[0].id,
+    v: before.notes[0].v,
+    data: { ...before.notes[0], title: 'post-import edit' },
+  })
+  const progress = dispatch(edited, {
+    op: 'grade',
+    id: current(edited)!.id,
+    v: current(edited)!.v,
+    session: edited.session!.id,
+    rating: 3,
+  })
+  assert(await save(progress, 1, []))
+  assert.equal(await attempt(a), 'already_imported')
+  assert.equal(await attempt(a, o, 'b'.repeat(64)), 'different_backup')
+  assert.deepEqual(await read(), schema.parse(JSON.parse(JSON.stringify(progress))))
+  assert.equal((await a.query('select count(*) from ledger')).rows[0].count, initial.rows[0].count)
+  console.log(
+    'Owner-only initial import, rollback, simultaneous replay, changed backup refusal and edit/grade preservation passed',
+  )
   console.log(
     'Telegram replay, shared daily review, lease recovery, privacy purge and clean vault restore passed',
   )

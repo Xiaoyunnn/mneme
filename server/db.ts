@@ -10,6 +10,9 @@ export const local = () =>
   /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(env.SUPABASE_URL || '') &&
   !env.CONTEXT?.includes('preview') &&
   !production()
+export function projectNotes(s: State) {
+  return s.notes.map((n) => ({ id: n.id, v: n.v, content: searchText(n), permitted: allowed(s, n) }))
+}
 export function connection() {
   const o = env.MNEME_OWNER_ID
   if (!o || !env.SUPABASE_SECRET_KEY || !env.SUPABASE_URL || (!production() && !local()))
@@ -31,12 +34,7 @@ export function connection() {
     return rpc<boolean>('commit_vault', {
       base,
       doc: s,
-      projection: s.notes.map((n) => ({
-        id: n.id,
-        v: n.v,
-        content: searchText(n),
-        permitted: allowed(s, n),
-      })),
+      projection: projectNotes(s),
       work,
     })
   }

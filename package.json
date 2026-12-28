@@ -44,11 +44,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "deploy:initial": "node --import tsx scripts/deploy-initial.ts",
     "dev": "vite",
     "demo": "vite --mode demo",
     "stack": "node scripts/stack.mjs",
     "check": "tsc --noEmit",
-    "lint": "eslint src shared server netlify tests",
+    "lint": "eslint src shared server netlify tests scripts/*.ts",
     "test": "node --import tsx --test tests/*.test.ts && python3 -m unittest discover mirror",
     "build": "npm run check && vite build",
     "browser": "playwright test && node scripts/compare.mjs",

@@ -49,6 +49,12 @@ curl -i http://localhost:8888/api/missing
 
 Expect HTML for the first two, JSON 401 for the third, then 403, 403 and 404. A 200 HTML response for an API route indicates a routing error.
 
+## Import an existing backup with the initial deployment
+
+Place the paired `Mneme.json` and `Mneme.zip` in `~/Mneme-Import/` outside the checkout. Run `npm run deploy:initial` to validate them offline without credentials. Use `-- --backup /absolute/path` to check another directory.
+
+Follow the [one-time import instructions](DEPLOYMENT.md#one-time-import-and-production-build) for the live command after Google sign-in and owner bootstrap. It applies migrations, verifies the owner, imports into an unused vault and requests the Netlify build. Ordinary Git deployments never read the backup.
+
 ## Verify locally
 
 Stop development servers on 5173 and 5175 before running Playwright. Default browser is installed Google Chrome. On fresh WSL use the Chromium commands below. Python tests use the standard library with Python 3.10 or later.
