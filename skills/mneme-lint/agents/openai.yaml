@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mneme Lint"
+  short_description: "Audit Mneme links, evidence and review cards"
+  default_prompt: "Use $mneme-lint to audit this Mneme library and report proposed fixes."

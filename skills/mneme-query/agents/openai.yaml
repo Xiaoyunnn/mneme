@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mneme Query"
+  short_description: "Answer a question using cited Mneme notes"
+  default_prompt: "Use $mneme-query to answer my question with citations from the available Mneme notes."

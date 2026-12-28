@@ -63,7 +63,11 @@ export async function search(
     return [{ id: n.id, text: literal || parts[row.part] || parts[0] || '', score: row.score }]
   })
 }
-const response = z.object({ answer: z.string(), citations: z.number().array(), supported: z.boolean() })
+export const answerSchema = z.object({
+  answer: z.string(),
+  citations: z.number().array(),
+  supported: z.boolean(),
+})
 export async function ask(
   store: Store,
   q: string,
@@ -86,16 +90,7 @@ export async function ask(
     : 'Insufficient evidence. Save an open question?'
   if (ai && hits.length)
     try {
-      const out = await run(
-        'ask',
-        {
-          task: 'Answer with [1] based citations. Identify conflicting evidence and gaps. Mark unsupported if insufficient.',
-          q,
-          hits,
-        },
-        response,
-        route('ask', undefined, false, advanced),
-      )
+      const out = await run('ask', { q, hits }, answerSchema, route('ask', undefined, false, advanced))
       answer =
         out.supported &&
         out.citations.length &&
@@ -113,13 +108,12 @@ export async function evaluate(s: State, c: Card, text: string, run: Run) {
   const out = await run(
     'feedback',
     {
-      task: 'Compare recall to evidence. Briefly explain correct points, omissions, misconceptions and reasoning gaps. Allow paraphrases. Cite [1] etc. Never assign a grade.',
       question: c.question,
       expected: c.answer,
       sources: c.sources,
       text,
     },
-    response,
+    answerSchema,
   )
   return out.supported && out.citations.length && out.citations.every((i) => c.sources[i - 1])
     ? out.answer
@@ -175,12 +169,8 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
   const out = await run(
     'cards',
     {
-      task:
-        'Create one grounded ' +
-        type +
-        ' question. ' +
-        (cross ? 'Require every source for the solution. ' : '') +
-        'Provide a verbatim supporting quote per source in order. Recognition requires choices. No invented causes.',
+      type,
+      requiresAll: cross,
       language: s.prefs.language || 'source',
       notes: notes.map((x) => x.body),
     },
@@ -222,7 +212,7 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   const out = await run(
     'organize',
     {
-      task: 'Organize this capture as Markdown. Reuse labels. Preserve facts verbatim. Suggest related IDs and strongest duplicate or complementary candidate ID, empty string if none.',
+      title: n.title,
       body: n.body,
       candidates,
       labels: s.notes
@@ -254,7 +244,10 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
         type: out.type,
         tags: out.tags,
         body,
-        policy: out.review && out.type === 'Knowledge' && s.prefs.cards ? 'Generate' : n.policy,
+        policy:
+          n.policy !== 'Never' && out.review && out.type === 'Knowledge' && s.prefs.cards
+            ? 'Generate'
+            : n.policy,
       },
     },
     uid(),
@@ -281,22 +274,17 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
 }
 export async function consolidate(s: State, a: Note, b: Note, run: Run) {
   if (!allowed(s, a) || !allowed(s, b) || !enabled(s, 'wiki')) throw Error('Restricted')
-  const out = await run(
-    'wiki',
-    {
-      task: 'Compare evidence. Propose append-only Markdown, distinguish hypotheses, conflicts, unresolved questions and confirmed findings. Return one exact supporting quote from each source.',
-      article: a.body,
-      source: b.body,
-    },
-    wiki,
-  )
+  const out = await run('wiki', { article: a.body, source: b.body }, wiki)
   if (out.relationship === 'unrelated') return s
-  if (![a, b].every((n, i) => out.quotes[i] && n.body.includes(out.quotes[i])))
+  if (
+    out.quotes.length !== 2 ||
+    ![a, b].every((n, i) => out.quotes[i].trim() && n.body.includes(out.quotes[i]))
+  )
     throw Error('Missing evidence')
   if (
     out.certain &&
     out.relationship === 'complementary' &&
-    out.addition &&
+    out.addition.trim() &&
     b.type !== 'Open question'
   ) {
     return change(

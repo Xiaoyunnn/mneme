@@ -1,3 +1,4 @@
+import { Select } from './ui'
 import { useState } from 'react'
 import { unzipSync } from 'fflate'
 import { assets, inspect, mime, pack } from '../shared/portable'
@@ -118,11 +119,11 @@ export function Portable() {
               {row.duplicate
                 ? '· unchanged'
                 : row.old && (
-                    <select name={row.id}>
+                    <Select name={row.id}>
                       <option value="skip">Skip conflict</option>
                       <option value="replace">Update existing</option>
                       <option value="copy">Keep both</option>
-                    </select>
+                    </Select>
                   )}
             </label>
           ))}

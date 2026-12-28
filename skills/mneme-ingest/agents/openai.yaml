@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mneme Ingest"
+  short_description: "Organize new sources into traceable Mneme notes"
+  default_prompt: "Use $mneme-ingest to prepare these sources for Mneme and flag duplicates or missing evidence."

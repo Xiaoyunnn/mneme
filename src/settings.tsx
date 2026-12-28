@@ -160,7 +160,7 @@ export function Settings() {
       </button>
       <h2>Privacy & AI</h2>
       <label>
-        Excluded folders
+        Excluded collections
         <input
           defaultValue={p.blocked.join(', ')}
           onBlur={(e) =>

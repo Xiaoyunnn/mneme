@@ -17,6 +17,18 @@ Visit http://127.0.0.1:5173. Demo mode runs only on loopback with the explicit V
 
 Try adding a thought on Today. In Library, search for 成交量, daily bar or include_off_market_trades. Open the Telegram source to compare the raw observation. Use Create a card, optionally add another source and narrow each quote to the exact supporting passage. Start review from Today. Reveal the answer, then choose your rating. Skip moves on without changing the card. Open review options for Recall Feed. Use the profile for Settings on mobile.
 
+## Work with notes in Codex
+
+Open this checkout in Codex and supply the sources or an authorized export. The [project instructions](AGENTS.md) route knowledge requests to three repository skills. Try these prompts.
+
+- `$mneme-ingest Preview this Obsidian ZIP and suggest collections and related notes.`
+- `$mneme-query What did I observe about daily volume? Cite the supporting passages.`
+- `$mneme-lint Check this export for broken links, conflicting claims and stale cards.`
+
+Each skill lives in [skills/](skills/) with a discovery link under `.agents/skills/`. Edit the [shared and task instructions](server/prompts/) to change the guidance used by both Codex and the server. The server loads them for organization, pairwise wiki comparison, Ask, card generation and feedback. The full library audit runs in Codex. Ordinary imports retain their existing behavior and AI remains opt-in.
+
+The skills do not grant access to a hosted library. Keep private data outside the repository. For an existing library, preview a vault ZIP in **Settings → Obsidian & backup** and review any conflicts before importing.
+
 ## Develop against local Supabase
 
 Enable Docker Desktop WSL integration and keep the checkout in the Linux filesystem. Use a clean development checkout without hosted credentials. The repository already has Supabase CLI configuration and migrations. Leave adequate Docker space for the image set. The CLI's normal start command uses local services.

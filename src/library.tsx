@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
   Plus,
   Search,
-  ListFilter,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   Folder,
   ChevronRight,
@@ -17,9 +18,12 @@ import {
   Layers,
   CircleHelp,
   ArrowLeft,
+  X,
 } from 'lucide-react'
-import { state as s, send, api, notify, download, upload, zone, sync } from './store'
-import { Modal, Pin, Marker, collections, title, url, when } from './ui'
+import { state as s, owner, send, api, notify, download, upload, zone, sync } from './store'
+import { Button } from './components/ui/button'
+import { CollectionButton, CollectionField } from './collections'
+import { Modal, Select, Pin, Marker, collections, title, url, when } from './ui'
 import {
   uid,
   kinds,
@@ -29,6 +33,7 @@ import {
   allowed,
   draft,
   draftSchema,
+  hasNoteContent,
   matches,
   normalize,
   related,
@@ -43,8 +48,10 @@ export function Actions({ n, trigger }: { n: Note; trigger: ReactNode }) {
   const { id, v } = n
   const loc = useLocation()
   return (
-    <Modal key={v + loc.search + loc.pathname} title={title(n)} button={trigger}>
-      <Link to={url(n) + '?edit'}>Edit note</Link>
+    <Modal key={v + loc.search + loc.pathname} className="note-actions" title={title(n)} button={trigger}>
+      <Link to={url(n) + '?edit'} state={{ fromApp: true }}>
+        Edit note
+      </Link>
       <Link to={url(n) + '?history'}>Version history</Link>
       <Link to={url(n) + '?source'}>Original captures</Link>
       <Link to={url(n) + '?cards'}>Review cards</Link>
@@ -179,94 +186,133 @@ const split = (v: string) =>
     .split(',')
     .map((t) => t.trim())
     .filter(Boolean)
-function Editor({ n }: { n: Note }) {
-  const key = 'editor:' + n.id
-  const stored = sessionStorage.getItem(key)
-  const [data, set] = useState<Draft>(() => (stored ? JSON.parse(stored).data : draftSchema.parse(n))),
-    [label, report] = useState(stored ? 'Saving…' : 'Saved')
-  const base = useRef(stored ? JSON.parse(stored).v : n.v)
-  useEffect(() => {
-    if (label !== 'Saving…') return
-    const timer = setTimeout(() => {
-      if (send({ op: 'save', id: n.id, v: base.current, data })) {
-        base.current++
-        sessionStorage.removeItem(key)
-        report('Saved')
-      } else report('Conflict · save a copy')
-    }, 500)
-    return () => clearTimeout(timer)
-  }, [data, label, n.id])
+function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
+  const go = useNavigate()
+  const loc = useLocation()
+  const key = 'mneme:' + owner + ':editor:' + (n?.id ?? 'new:' + folder)
+  // Keep an unfinished draft in this tab, including the version the user started from.
+  const [edit, setEdit] = useState<{ id: string; v: number; data: Draft }>(() => {
+    const stored = sessionStorage.getItem(key)
+    if (stored) return JSON.parse(stored)
+    return {
+      id: n?.id ?? uid(),
+      v: n?.v ?? 0,
+      data: n ? draftSchema.parse(n) : draft('', folder),
+    }
+  })
+  const [changed, markChanged] = useState(() => !!sessionStorage.getItem(key))
+  const [busy, setBusy] = useState(false)
+  const [files, setFiles] = useState<File[]>([])
+  const { id, v, data } = edit
+  const conflict = n && n.v !== v
+  const canSave = !busy && (changed || files.length > 0) && ((n && !conflict) || hasNoteContent(data))
   function change(p: Partial<Draft>) {
-    sessionStorage.setItem(key, JSON.stringify({ v: base.current, data: { ...data, ...p } }))
-    set({ ...data, ...p })
-    report('Saving…')
+    const next = { ...edit, data: { ...data, ...p } }
+    setEdit(next)
+    markChanged(true)
+    sessionStorage.setItem(key, JSON.stringify(next))
+  }
+  function close() {
+    sessionStorage.removeItem(key)
+    if (loc.state?.fromApp) go(-1)
+    else go(n ? url(n) : '/library', { replace: true })
+  }
+  async function save() {
+    if (!canSave) return
+    setBusy(true)
+    try {
+      const assets = [...data.files]
+      for (const file of files) assets.push(await upload(file))
+      const target = conflict ? uid() : id
+      if (send({ op: 'save', id: target, v: conflict ? 0 : v, data: { ...data, files: assets } })) {
+        sessionStorage.removeItem(key)
+        go('/library/' + target, { replace: true })
+      }
+    } catch (e) {
+      notify((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
   return (
-    <div className="stack">
-      <header>
-        <h2>Edit note</h2>
-        <span>{label}</span>
-        {label !== 'Saving…' && <Link to={base.current ? url(n) : '/library'}>Done</Link>}
-      </header>
-      <label>
-        Title
-        <input value={data.title} onChange={(e) => change({ title: e.target.value })} />
-      </label>
-      <textarea
-        aria-label="Markdown"
-        rows={12}
-        value={data.body}
-        onChange={(e) => change({ body: e.target.value })}
-      />
-      <label>
-        Folder
-        <input value={data.folder} list="folders" onChange={(e) => change({ folder: e.target.value })} />
-      </label>
-      <datalist id="folders">
-        {collections().map((f) => (
-          <option key={f}>{f}</option>
-        ))}
-      </datalist>
-      {(['type', 'policy'] as const).map((k) => (
-        <label key={k}>
-          {k === 'type' ? 'Type' : 'Review policy'}
-          <select value={data[k]} onChange={(e) => change({ [k]: e.target.value })}>
-            {(k === 'type' ? kinds : ['Selective', 'Generate', 'Never']).map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
+    <form
+      className="note-editor"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      <fieldset className="stack" disabled={busy}>
+        <header>
+          <h2>{n ? 'Edit note' : 'New note'}</h2>
+          {changed && <span>Draft in this tab</span>}
+          <button type="button" aria-label="Close" title="Close without saving" onClick={close}>
+            <X />
+          </button>
+        </header>
+        <label>
+          Title
+          <input required={!n} value={data.title} onChange={(e) => change({ title: e.target.value })} />
         </label>
-      ))}
-      {(['tags', 'aliases'] as const).map((k) => (
-        <label key={k}>
-          {k}
-          <input
-            defaultValue={data[k].join(', ')}
-            onChange={(e) => change({ [k]: split(e.target.value) })}
+        <label>
+          Body (Markdown)
+          <textarea
+            required={!n}
+            rows={12}
+            value={data.body}
+            onChange={(e) => change({ body: e.target.value })}
           />
         </label>
-      ))}
-      <label>
-        <input
-          type="checkbox"
-          checked={data.allow}
-          onChange={(e) => change({ allow: e.target.checked })}
-        />{' '}
-        Allow AI and resurfacing
-      </label>
-      <input
-        aria-label="Add attachment"
-        type="file"
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f)
-            void upload(f)
-              .then((a) => change({ files: [...data.files, a] }))
-              .catch((e) => notify(e.message))
-        }}
-      />
-      <button onClick={() => send({ op: 'save', id: uid(), v: 0, data })}>Save a copy</button>
-    </div>
+        <CollectionField value={data.folder} onChange={(folder) => change({ folder })} />
+        {(['type', 'policy'] as const).map((k) => (
+          <label key={k}>
+            {k === 'type' ? 'Type' : 'Review policy'}
+            <Select value={data[k]} onChange={(e) => change({ [k]: e.target.value })}>
+              {(k === 'type' ? kinds : ['Selective', 'Generate', 'Never']).map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </Select>
+          </label>
+        ))}
+        {(['tags', 'aliases'] as const).map((k) => (
+          <label key={k}>
+            {k === 'tags' ? 'Tags' : 'Aliases'}
+            <input
+              defaultValue={data[k].join(', ')}
+              onChange={(e) => change({ [k]: split(e.target.value) })}
+            />
+          </label>
+        ))}
+        <label>
+          <input
+            type="checkbox"
+            checked={data.allow}
+            onChange={(e) => change({ allow: e.target.checked })}
+          />{' '}
+          Allow AI and resurfacing
+        </label>
+        <label>
+          Add attachment
+          <input
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp,application/pdf"
+            onChange={(e) => setFiles(Array.from(e.target.files || []))}
+          />
+        </label>
+        {conflict && (
+          <p role="alert">
+            This note changed elsewhere. Keep both versions or close to discard your draft.
+          </p>
+        )}
+        <footer>
+          {!n && !hasNoteContent(data) && <span>Enter a title and body to save.</span>}
+          <Button type="submit" disabled={!canSave}>
+            {busy ? 'Saving…' : conflict ? 'Keep both' : 'Save'}
+          </Button>
+        </footer>
+      </fieldset>
+    </form>
   )
 }
 function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
@@ -294,7 +340,7 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
           close()
       }}
     >
-      <select aria-label="Add source" value="" onChange={(e) => set([...ids, e.target.value])}>
+      <Select aria-label="Add source" value="" onChange={(e) => set([...ids, e.target.value])}>
         <option disabled value="">
           Add source…
         </option>
@@ -305,7 +351,7 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
               {title(m)}
             </option>
           ))}
-      </select>
+      </Select>
       {ids.map((id) => (
         <label key={id}>
           {note(s, id)?.title} · supporting passage{' '}
@@ -325,11 +371,11 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
           )}
         </label>
       ))}
-      <select aria-label="Question type" name="type" defaultValue={c?.type || 'Recall'}>
+      <Select aria-label="Question type" name="type" defaultValue={c?.type || 'Recall'}>
         {types.map((t) => (
           <option key={t}>{t}</option>
         ))}
-      </select>
+      </Select>
       <input name="question" placeholder="Question" required defaultValue={c?.question} />
       <textarea name="answer" placeholder="Expected answer" required defaultValue={c?.answer} />
       <button className="primary">Save card</button>
@@ -508,26 +554,27 @@ function Reader({ n }: { n: Note }) {
                 })}
               </span>{' '}
               · <span>{Math.ceil(n.body.length / 350) || 1} min read</span>
-              <Link to="?edit" aria-label="Edit">
+              <Link to="?edit" state={{ fromApp: true }} aria-label="Edit">
                 <Pencil />
               </Link>
             </div>
             {n.tags.map((t) => (
-              <Link key={t} to={'/library?tag=' + encodeURIComponent(t)}>
-                <b>#{t}</b>{' '}
+              <Link className="note-tag" key={t} to={'/library?tag=' + encodeURIComponent(t)}>
+                <b>#{t}</b>
               </Link>
             ))}
             <Content n={n} />
-            <details open={!!links.length}>
-              <summary>Related notes</summary>
-              {links.map((m) => (
-                <Link key={m.id} to={url(m)}>
-                  <Link2 />
-                  {title(m)} ↗
-                </Link>
-              ))}
-              {!links.length && <p>Use [[note title]] to link notes.</p>}
-            </details>
+            {links.length > 0 && (
+              <details open>
+                <summary>Related notes</summary>
+                {links.map((m) => (
+                  <Link key={m.id} to={url(m)}>
+                    <Link2 />
+                    {title(m)}
+                  </Link>
+                ))}
+              </details>
+            )}
             <Evidence n={n} />
             {s.notes
               .filter(
@@ -581,6 +628,7 @@ let scroll = 0,
 export function Library() {
   const { id } = useParams(),
     go = useNavigate(),
+    location = useLocation(),
     [params] = useSearchParams()
   const [q, set] = useState(query),
     [category, pick] = useState(filter),
@@ -588,18 +636,32 @@ export function Library() {
     ref = useRef<HTMLDivElement>(null)
   const folder = params.get('folder'),
     tag = params.get('tag')
+  const search = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    // Repeated searches reuse the same input, even when navigating to the same URL.
+    if (params.has('search') || params.has('folder')) pick((filter = 'All notes'))
+    if (!params.has('search')) return
+    search.current?.focus()
+    search.current?.select()
+  }, [location.key, params])
   const [hits, rank] = useState<string[]>([])
   useEffect(() => {
     rank([])
     if (!q) return
+    let current = true
     const t = setTimeout(
       () =>
         void api<string[]>('search', { q })
-          .then(rank)
+          .then((ids) => {
+            if (current) rank(ids)
+          })
           .catch(() => {}),
       500,
     )
-    return () => clearTimeout(t)
+    return () => {
+      current = false
+      clearTimeout(t)
+    }
   }, [q])
   const list = s.notes.filter(
     (n) =>
@@ -611,20 +673,9 @@ export function Library() {
         : category === 'Archived'
           ? n.status === 'archived'
           : active(n) &&
-            (category === 'All notes' ||
-              category === n.type ||
-              category === n.folder ||
-              (category === 'Bookmarks' && n.pin))),
+            (category === 'All notes' || category === n.type || (category === 'Bookmarks' && n.pin))),
   )
   if (reverse) list.reverse()
-  const [newId, resetId] = useState(() => sessionStorage.getItem('new-note') || uid())
-  useEffect(() => {
-    if (id === 'new') sessionStorage.setItem('new-note', newId)
-    else {
-      sessionStorage.removeItem('new-note')
-      resetId(uid())
-    }
-  }, [id])
   const n = id ? note(s, id) : list[0]
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = scroll
@@ -634,10 +685,16 @@ export function Library() {
       <section className="list">
         <header>
           <h1>Library</h1>
+          <CollectionButton browse />
           <button
             className="primary"
             aria-label="New note"
-            onClick={() => go('/library/new' + (folder ? '?folder=' + encodeURIComponent(folder) : ''))}
+            disabled={id === 'new'}
+            onClick={() =>
+              go('/library/new' + (folder ? '?folder=' + encodeURIComponent(folder) : ''), {
+                state: { fromApp: true },
+              })
+            }
           >
             <Plus />
           </button>
@@ -645,7 +702,8 @@ export function Library() {
         <label className="search">
           <Search />
           <input
-            autoFocus={params.has('search')}
+            ref={search}
+            aria-label="Search notes"
             placeholder="Search notes"
             value={q}
             onChange={(e) => set((query = e.target.value))}
@@ -657,27 +715,36 @@ export function Library() {
             <ChevronDown />
             <select
               aria-label="Filter"
-              value={category}
+              value={folder ? 'folder:' + folder : category}
               onChange={(e) => {
-                pick((filter = e.target.value))
-                go('/library')
+                const next = e.target.value
+                if (next.startsWith('folder:')) {
+                  go('/library?folder=' + encodeURIComponent(next.slice(7)))
+                } else {
+                  pick((filter = next))
+                  go('/library')
+                }
               }}
             >
-              {[
-                'All notes',
-                'Inbox',
-                'Bookmarks',
-                ...kinds,
-                'Archived',
-                'Trash',
-                ...collections().filter((f) => f !== 'Inbox'),
-              ].map((k) => (
+              {['All notes', 'Bookmarks', ...kinds, 'Archived', 'Trash'].map((k) => (
                 <option key={k}>{k}</option>
               ))}
+              <optgroup label="Collections">
+                {collections({ includeInbox: true }).map((f) => (
+                  <option key={f} value={'folder:' + f}>
+                    {f}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
-          <button aria-label="Reverse order" onClick={() => toggle(!reverse)}>
-            <ListFilter />
+          <button
+            aria-label="Reverse order"
+            aria-pressed={reverse}
+            title="Reverse order"
+            onClick={() => toggle(!reverse)}
+          >
+            {reverse ? <ArrowUp /> : <ArrowDown />}
           </button>
         </header>
         <div ref={ref} onScroll={(e) => (scroll = e.currentTarget.scrollTop)}>
@@ -689,30 +756,13 @@ export function Library() {
               <time>{when(m.created)}</time>
             </Link>
           ))}
-          {!list.length && <p>No matching notes.</p>}
+          {!list.length && <p className="text-center">No matching notes.</p>}
         </div>
       </section>
       {id === 'new' ? (
         <section className="reader">
           <article>
-            <Editor
-              key={newId}
-              n={
-                note(s, newId) ?? {
-                  ...draft('', folder || 'Inbox'),
-                  id: newId,
-                  created: Date.now(),
-                  v: 0,
-                  at: Date.now(),
-                  author: 'You',
-                  captures: [],
-                  history: [],
-                  links: [],
-                  pin: false,
-                  status: 'active',
-                }
-              }
-            />
+            <Editor key={folder} folder={folder || 'Inbox'} />
           </article>
         </section>
       ) : n ? (

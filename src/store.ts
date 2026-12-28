@@ -105,7 +105,7 @@ export async function logout() {
   await auth?.auth.signOut({ scope: 'local' })
   location.replace('/')
 }
-export function send(action: Op) {
+export function send(action: Op, afterPersist?: () => void) {
   try {
     const item = { action, key: uid() }
     state = apply(state, item, Date.now(), 'You', zone)
@@ -118,15 +118,10 @@ export function send(action: Op) {
           notify('Keep this tab open until saved')
         }
     }
-    if (demo) {
-      void persist()
-        .then(() => notify())
-        .catch(() => notify('Storage unavailable'))
-      return true
-    }
-    status = 'Pending · ' + queue.length
+    if (!demo) status = 'Pending · ' + queue.length
     void persist()
       .then(() => {
+        afterPersist?.()
         notify()
         if (!demo) void sync()
       })

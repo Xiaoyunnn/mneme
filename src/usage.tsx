@@ -1,3 +1,4 @@
+import { Select } from './ui'
 import { useEffect, useState } from 'react'
 import { state as s, api, notify, sync } from './store'
 import { day, allowed } from '../shared/core'
@@ -143,18 +144,18 @@ export function Dashboard({ data: d }: { data: Usage }) {
       <div className="grid grid-cols-2 gap-2">
         <input aria-label="From" type="date" value={from} onChange={(e) => start(e.target.value)} />
         <input aria-label="To" type="date" value={to} onChange={(e) => end(e.target.value)} />
-        <select aria-label="Feature" onChange={(e) => pick(e.target.value)}>
+        <Select aria-label="Feature" onChange={(e) => pick(e.target.value)}>
           <option value="">All features</option>
           {[...new Set(d.rows.map((x) => x.feature))].map((x) => (
             <option key={x}>{x}</option>
           ))}
-        </select>
-        <select aria-label="Model" onChange={(e) => choose(e.target.value)}>
+        </Select>
+        <Select aria-label="Model" onChange={(e) => choose(e.target.value)}>
           <option value="">All models</option>
           {[...new Set(d.rows.map(price))].map((x) => (
             <option key={x}>{x}</option>
           ))}
-        </select>
+        </Select>
       </div>
       <p>
         {money(t.spent)} · {t.attempts} attempts · {t.failed} failures · {t.retries} retries · {t.blocks}{' '}

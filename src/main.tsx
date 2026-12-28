@@ -37,11 +37,13 @@ import {
   auth,
   logout,
 } from './store'
-import { Modal, Navigation, Pin, Marker, collections, url, title, when } from './ui'
+import { Navigation, Pin, Marker, collections, url, title, when } from './ui'
+import { CollectionButton } from './collections'
 import { Library, Actions } from './library'
 import { Review, Feed } from './review'
 import { Settings, Ask } from './settings'
 import './style.css'
+const searchPath = '/library?search'
 function Brand() {
   return (
     <Link to="/" className="brand">
@@ -62,12 +64,10 @@ function Avatar() {
   )
 }
 function Sidebar() {
-  const [folder, set] = useState(''),
-    [open, toggle] = useState(false)
   return (
     <aside>
       <Brand />
-      <Link to="/library?search" className="search">
+      <Link to={searchPath} className="search" aria-keyshortcuts="Meta+K Control+K">
         <Search />
         Search <small>⌘ K</small>
       </Link>
@@ -75,29 +75,17 @@ function Sidebar() {
       <hr />
       <header>
         <small>Collections</small>
-        <button aria-label="Add collection" onClick={() => toggle(true)}>
-          <Plus />
-        </button>
+        <CollectionButton />
       </header>
-      <Modal title="New collection" open={open} onClose={() => toggle(false)}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            send({ op: 'prefs', data: { ...s.prefs, folders: [...s.prefs.folders, folder] } })
-            toggle(false)
-            set('')
-          }}
-        >
-          <input required placeholder="Name" value={folder} onChange={(e) => set(e.target.value)} />
-          <button className="primary">Create</button>
-        </form>
-      </Modal>
       <div className="folders">
         {collections().map((f) => (
-          <Link to={'/library?folder=' + encodeURIComponent(f)} key={f}>
-            <Marker folder={f} />
-            <small>{s.notes.filter((n) => active(n) && n.folder === f).length}</small>
-          </Link>
+          <div key={f} className="folder-row">
+            <Link to={'/library?folder=' + encodeURIComponent(f)}>
+              <Marker folder={f} />
+              <small>{s.notes.filter((n) => active(n) && n.folder === f).length}</small>
+            </Link>
+            {f !== 'Inbox' && <CollectionButton folder={f} />}
+          </div>
         ))}
       </div>
       <footer>
@@ -147,7 +135,7 @@ function Today() {
     try {
       const data = draft(body)
       if (file) data.files.push(await upload(file))
-      if (send({ op: 'save', id: uid(), v: 0, data })) {
+      if (send({ op: 'save', id: uid(), v: 0, data, source: 'Web' })) {
         set('')
         sessionStorage.removeItem('draft:' + owner)
         attach(undefined)
@@ -163,7 +151,7 @@ function Today() {
     <main className="today">
       <header className="mobile">
         <Brand />
-        <Link aria-label="Search" to="/library?search">
+        <Link aria-label="Search" to={searchPath}>
           <Search />
         </Link>
         <Link to="/settings" aria-label="Settings">
@@ -186,7 +174,7 @@ function Today() {
           </h1>
         </div>
         <Button asChild className="desk">
-          <Link to="/library/new">
+          <Link to="/library/new" state={{ fromApp: true }}>
             <Plus />
             New note
           </Link>
@@ -213,7 +201,11 @@ function Today() {
             {Math.ceil(ids.length * 0.8)} min<span className="desk">utes</span>
           </p>
         )}
-        <Link className="primary" to={ids.length ? '/review' : !notes.length ? '/library/new' : '/feed'}>
+        <Link
+          className="primary"
+          to={ids.length ? '/review' : !notes.length ? '/library/new' : '/feed'}
+          state={{ fromApp: true }}
+        >
           {ids.length
             ? resume
               ? 'Resume review'
@@ -336,14 +328,14 @@ function App() {
     loc = useLocation()
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        go('/library?search')
+        if (!e.repeat) go(searchPath, { replace: loc.pathname + loc.search === searchPath })
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [go])
+  }, [go, loc.pathname, loc.search])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])

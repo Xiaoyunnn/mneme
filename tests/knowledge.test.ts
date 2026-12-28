@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { zipSync, strToU8, unzipSync } from 'fflate'
 import {
   empty,
+  draft,
+  collectionNames,
   apply,
   dispatch,
   uid,
@@ -23,6 +25,63 @@ import { ask, indexNote, organize, generate, consolidate, evaluate, passages } f
 import { routes, route, meter, type Run } from '../server/meter'
 import { period, totals } from '../shared/usage'
 import { type Store, enabled } from '../server/db'
+test('new editor notes require a title and body without changing Markdown or raw captures', () => {
+  const save = (title: string, body: string, source?: string) =>
+    dispatch(empty(), { op: 'save', id: uid(), v: 0, data: { ...draft(body), title }, source })
+  for (const blank of ['', ' \n\t', '　']) {
+    assert.throws(() => save(blank, 'Text'), /title and body/)
+    assert.throws(() => save('Title', blank), /title and body/)
+  }
+  assert.equal(save('标题', '    code\n').notes[0].body, '    code\n')
+  assert.equal(save('', 'A quick thought', 'Web').captures[0].raw, 'A quick thought')
+})
+test('collection changes are atomic, replayable and preserve evidence and review progress', () => {
+  const s = seed()
+  s.prefs.folders = ['Trading', 'Trading/Empty', 'Trading desk']
+  s.notes[1].folder = 'Trading/Spreads'
+  s.notes[5].status = 'archived'
+  s.notes[6].status = 'trash'
+  const action = { op: 'collection', from: 'Trading', to: '  Markets  ' } as const
+  const change = { key: uid(), action }
+  const renamed = apply(s, change)
+  assert.equal(apply(renamed, change), renamed)
+  assert.throws(() => dispatch(renamed, action), /Conflict/)
+  assert.deepEqual(renamed.prefs.folders, ['Markets', 'Markets/Empty', 'Trading desk'])
+  assert.equal(renamed.notes[1].folder, 'Markets/Spreads')
+  assert.equal(renamed.notes[0].path, s.notes[0].path)
+  assert.equal(renamed.notes[0].history[0].folder, 'Trading')
+  assert.equal(renamed.notes[0].v, 2)
+  assert.equal(renamed.notes[2].v, 1)
+  const moved = dispatch(renamed, { op: 'collection', from: 'Markets', to: null })
+  assert.deepEqual(moved.prefs.folders, ['Inbox/Empty', 'Trading desk'])
+  assert.equal(moved.notes[0].folder, 'Inbox')
+  assert.equal(moved.notes[1].folder, 'Inbox/Spreads')
+  assert.deepEqual(
+    moved.notes.map((m) => [m.id, m.status, m.body]),
+    s.notes.map((m) => [m.id, m.status, m.body]),
+  )
+  assert.deepEqual(moved.captures, s.captures)
+  assert.deepEqual(moved.events, s.events)
+  assert(moved.cards.every((c) => eligible(moved, c)))
+  assert.equal(collectionNames(moved).includes('Markets'), false)
+  assert.throws(() => dispatch(moved, { op: 'collection', from: 'Inbox', to: null }), /default/)
+  for (const to of ['  ', 'trading', 'Trading/Child', 'Bad/../path', 'engineering']) {
+    const from = to === 'trading' ? null : 'Trading'
+    assert.throws(() => dispatch(s, { op: 'collection', from, to }))
+  }
+})
+test('collection operations keep excluded notes private without excluding the entire Inbox', () => {
+  const s = seed()
+  s.prefs.blocked = ['Trading', 'Trading/Child', 'Personal']
+  const renamed = dispatch(s, { op: 'collection', from: 'Trading', to: '市场' })
+  assert.deepEqual(renamed.prefs.blocked, ['市场', '市场/Child', 'Personal'])
+  assert(!allowed(renamed, renamed.notes[0]))
+  const deleted = dispatch(renamed, { op: 'collection', from: '市场', to: null })
+  assert.deepEqual(deleted.prefs.blocked, ['Personal'])
+  assert.equal(deleted.notes[0].allow, false)
+  assert(!allowed(deleted, deleted.notes[0]))
+  assert(allowed(deleted, deleted.notes[2]))
+})
 const fake =
   (value: unknown): Run =>
   async (_f, _data, schema) =>

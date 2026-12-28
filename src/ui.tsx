@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useState, type ReactNode } from 'react'
+import { useState, type ComponentProps, type ReactNode } from 'react'
 import {
   Bookmark,
+  ChevronDown,
   X,
   Sun,
   LibraryBig,
@@ -15,7 +16,15 @@ import {
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { state as s, send, zone } from './store'
-import { day, pending, type Note } from '../shared/core'
+import { collectionNames, day, pending, type Note } from '../shared/core'
+export function Select(props: ComponentProps<'select'>) {
+  return (
+    <span className="select-field">
+      <select {...props} />
+      <ChevronDown aria-hidden="true" />
+    </span>
+  )
+}
 export const nav = [
   ['/', 'Today', Sun],
   ['/library', 'Library', LibraryBig],
@@ -44,12 +53,14 @@ export function Navigation() {
 }
 export function Modal({
   title,
+  className,
   button,
   children,
   open,
   onClose,
 }: {
   title: string
+  className?: string
   button?: ReactNode
   children: ReactNode
   open?: boolean
@@ -67,7 +78,7 @@ export function Modal({
       {button && <Dialog.Trigger asChild>{button}</Dialog.Trigger>}
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="modal" aria-describedby={undefined}>
+        <Dialog.Content className={className ? 'modal ' + className : 'modal'} aria-describedby={undefined}>
           <header>
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close aria-label="Close">
@@ -91,8 +102,12 @@ export function Pin({ n }: { n: Note }) {
     </button>
   )
 }
-export const collections = () =>
-  [...new Set([...s.notes.map((n) => n.folder), ...s.prefs.folders])].filter(Boolean)
+const collectionOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+export function collections({ includeInbox = false } = {}) {
+  const names = collectionNames(s)
+  if (includeInbox && !names.includes('Inbox')) names.push('Inbox')
+  return names.sort(collectionOrder.compare)
+}
 export function Marker({ n, folder }: { n?: Note; folder?: string }) {
   const f = n?.folder || folder || 'Inbox'
   const i = ['Trading', 'Engineering', 'Personal', 'Ideas'].indexOf(f)
