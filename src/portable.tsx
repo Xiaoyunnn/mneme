@@ -131,18 +131,22 @@ export function Portable() {
           <button className="primary">Import selected</button>
         </form>
       )}
-      <button
-        onClick={() =>
-          void attempt(async () =>
-            save('Mneme.zip', new Blob([new Uint8Array(await pack(s, download))])),
-          )
-        }
-      >
-        Export Markdown ZIP
-      </button>
-      <button onClick={() => save('Mneme.json', new Blob([JSON.stringify({ version: 1, state: s })]))}>
-        Export JSON backup
-      </button>
+      <div className="backup-actions">
+        <button
+          onClick={() =>
+            void attempt(async () =>
+              save('Mneme.zip', new Blob([new Uint8Array(await pack(s, download))])),
+            )
+          }
+        >
+          Export Markdown ZIP
+        </button>
+        <button
+          onClick={() => save('Mneme.json', new Blob([JSON.stringify({ version: 1, state: s })]))}
+        >
+          Export JSON backup
+        </button>
+      </div>
       <label>
         Restore JSON
         <input type="file" accept=".json" onChange={(e) => choose(e.target.files?.[0])} />
@@ -153,24 +157,26 @@ export function Portable() {
       </label>
       <button onClick={() => void attempt(restore)}>Restore backup</button>
       <p role="status">{message}</p>
-      <button
-        onClick={() =>
-          void api<string>('token', {})
-            .then((token) => prompt('Copy this read-only mirror token now', token))
-            .catch((e) => notify(e.message))
-        }
-      >
-        Issue or rotate mirror token
-      </button>
-      <button
-        onClick={() =>
-          void api<string>('token', { revoke: true })
-            .then(notify)
-            .catch((e) => notify(e.message))
-        }
-      >
-        Revoke mirror token
-      </button>
+      <div className="backup-actions">
+        <button
+          onClick={() =>
+            void api<string>('token', {})
+              .then((token) => prompt('Copy this read-only mirror token now', token))
+              .catch((e) => notify(e.message))
+          }
+        >
+          Issue or rotate mirror token
+        </button>
+        <button
+          onClick={() =>
+            void api<string>('token', { revoke: true })
+              .then(notify)
+              .catch((e) => notify(e.message))
+          }
+        >
+          Revoke mirror token
+        </button>
+      </div>
     </section>
   )
 }

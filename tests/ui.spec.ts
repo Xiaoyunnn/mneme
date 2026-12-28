@@ -32,6 +32,44 @@ test('screens', async ({ page: p }) => {
   await p.reload()
   await expect(p.getByText('Card 3 of 5')).toBeVisible()
 })
+test('Markdown spacing and long code stay within the note reader', async ({ page: p }) => {
+  await p.goto('/library/new')
+  await p.getByLabel('Title').fill('Spacing sample')
+  const blocks = [
+    '# Notes',
+    'First paragraph with `inline code`.',
+    '## Findings',
+    '- First\n  - Nested\n- Second',
+    '> Evidence with **emphasis**.',
+    '- [x] Done\n- [ ] To do',
+    '| Column | Value |\n| --- | --- |\n| One | Two |',
+    '```\n' + 'example'.repeat(30) + '\n```',
+    '---',
+    'Last paragraph.',
+  ]
+  await p.getByLabel('Markdown').fill(blocks.join('\n\n'))
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  const body = p.locator('.prose')
+  await expect(body.locator('h1')).toHaveCSS('margin-top', '0px')
+  await expect(body.locator('h2')).toHaveCSS('margin-top', '24px')
+  await expect(body.locator('h2')).toHaveCSS('margin-bottom', '16px')
+  await expect(body.locator(':scope > p').first()).toHaveCSS('margin-bottom', '16px')
+  await expect(body.locator('ul ul')).toHaveCSS('margin-bottom', '0px')
+  await expect(body.locator('.task-list-item').last()).toHaveCSS('margin-top', '4px')
+  await expect(body.locator('blockquote p')).toHaveCSS('margin-bottom', '0px')
+  await expect(body.locator('blockquote p strong')).toHaveCSS('display', 'inline')
+  await expect(body.locator('.table')).toHaveCSS('margin-bottom', '16px')
+  await expect(body.locator('td').first()).toHaveCSS('padding', '6px 13px')
+  await expect(body.locator('pre')).toHaveCSS('padding', '16px')
+  await expect(body.locator('pre code')).toHaveCSS('padding', '0px')
+  await expect(body.locator('hr')).toHaveCSS('margin-top', '24px')
+  await expect(body.locator(':scope > p').last()).toHaveCSS('margin-bottom', '0px')
+  for (const width of [1440, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await body.locator('pre').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  }
+})
 test('Related notes shows regular links and disappears for unlinked notes', async ({ page: p }) => {
   await p.getByText('View all').click()
   await p.locator('.list').getByText('Why volume totals can disagree').click()
@@ -96,7 +134,50 @@ test('Search clicks and shortcuts focus and select the query even inside Library
   await p.setViewportSize({ width: 1440, height: 960 })
   await expect(p.getByText('No matching notes.')).toHaveCSS('text-align', 'center')
 })
-test('rename and delete collections with confirmation and no note loss', async ({ page: p }) => {
+test('opening and editing notes keeps the Library in the selected collection', async ({ page: p }) => {
+  await p.locator('.folders a').filter({ hasText: 'Trading' }).click()
+  const filter = p.getByLabel('Filter', { exact: true })
+  const titles = p.locator('.list strong')
+  const heading = p.locator('.reader h1')
+  await expect(titles).toHaveCount(6)
+  const original = await titles.allTextContents()
+  for (const i of [1, 3]) {
+    await titles.nth(i).click()
+    await expect(heading).toHaveText(original[i])
+    await expect(filter).toHaveValue('folder:Trading')
+    await expect(titles).toHaveText(original)
+  }
+  await p.reload()
+  await expect(heading).toHaveText(original[3])
+  await expect(filter).toHaveValue('folder:Trading')
+  await p.getByLabel('Edit', { exact: true }).click()
+  await expect(filter).toHaveValue('folder:Trading')
+  await p.getByLabel('Markdown').fill('Updated observation')
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(heading).toHaveText(original[3])
+  await expect(filter).toHaveValue('folder:Trading')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.getByLabel('Back', { exact: true }).click()
+  await expect(filter).toHaveValue('folder:Trading')
+  await titles.first().click()
+  await p.getByLabel('Back', { exact: true }).click()
+  await expect(titles).toHaveCount(6)
+  await filter.selectOption('All notes')
+  await expect(titles).toHaveCount(15)
+})
+test('sidebar collection icons stay on the first line of a wrapped title', async ({ page: p }) => {
+  const title = 'Research notes and reference material'
+  await p.getByRole('button', { name: 'Add collection' }).click()
+  await p.getByLabel('Collection name').fill(title)
+  await p.getByRole('button', { name: 'Create' }).click()
+  const marker = p.locator('.folders .marker').filter({ hasText: title })
+  await expect(marker).toBeVisible()
+  const box = (await marker.boundingBox())!
+  const icon = (await marker.locator('svg').boundingBox())!
+  expect(box.height).toBeGreaterThan(icon.height * 1.5)
+  expect(icon.y).toBe(box.y)
+})
+test('deleting a collection requires confirmation and moves its notes to Trash', async ({ page: p }) => {
   const dialog = p.getByRole('dialog')
   const folders = p.locator('.folders .marker')
   await expect(folders).toHaveText(['Engineering', 'Ideas', 'Personal', 'Trading'])
@@ -133,16 +214,89 @@ test('rename and delete collections with confirmation and no note loss', async (
   await p.getByRole('button', { name: 'Manage collections' }).click()
   await dialog.getByRole('button', { name: 'Markets' }).click()
   await remove.click()
-  await expect(dialog).toContainText('6 notes move to Inbox')
+  await expect(dialog).toContainText('6 notes will move to Trash')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(name).toHaveValue('Markets')
+  await expect(p.locator('.list strong')).toHaveCount(6)
   await remove.click()
   await remove.click()
-  await expect(p).toHaveURL(/folder=Inbox/)
+  await expect(p).toHaveURL(/\/library$/)
   await p.reload()
+  await expect(p.locator('.list strong')).toHaveCount(9)
+  await expect(p.getByRole('option', { name: 'Markets' })).toHaveCount(0)
+  await p.getByLabel('Filter').selectOption('Inbox')
+  await expect(p.locator('.list strong')).toHaveCount(0)
+  await p.getByLabel('Filter').selectOption('Trash')
   await expect(p.locator('.list strong')).toHaveCount(6)
   await expect(p.locator('.list strong').first()).toHaveText('Why volume totals can disagree')
-  await expect(p.getByRole('option', { name: 'Markets' })).toHaveCount(0)
+  await p.locator('.list strong').first().click()
+  await p.getByLabel('More', { exact: true }).click()
+  await p.getByRole('button', { name: 'Restore', exact: true }).click()
+  await expect(p.locator('.list strong')).toHaveCount(5)
+  await p.getByLabel('Filter').selectOption('folder:Markets')
+  await expect(p.locator('.list strong')).toHaveText(['Why volume totals can disagree'])
+})
+test('Daily cards and Delivery time share a row and save independently', async ({ page: p }) => {
+  await p.goto('/settings')
+  const cards = p.getByLabel('Daily cards')
+  const time = p.getByLabel('Delivery time')
+  await expect(cards).toBeVisible()
+  for (const width of [1440, 390, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    const left = (await cards.boundingBox())!
+    const right = (await time.boundingBox())!
+    expect(left.y).toEqual(right.y)
+    expect(left.x + left.width).toBeLessThan(right.x)
+    expect(right.x + right.width).toBeLessThanOrEqual(width)
+  }
+  await cards.fill('7')
+  await cards.blur()
+  await time.fill('09:30')
+  await time.blur()
+  await p.reload()
+  await expect(cards).toHaveValue('7')
+  await expect(time).toHaveValue('09:30')
+})
+test('Settings actions stay compact with paired exports and mirror controls', async ({ page: p }) => {
+  await p.goto('/settings')
+  const settings = p.getByRole('main')
+  const signOut = settings.getByRole('button', { name: 'Sign out' })
+  await expect(signOut).toBeVisible()
+  await expect(settings.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await expect(settings.getByRole('link', { name: 'Today' })).toHaveCount(0)
+  const pairs = [
+    ['Export Markdown ZIP', 'Export JSON backup'],
+    ['Issue or rotate mirror token', 'Revoke mirror token'],
+  ]
+  for (const width of [1440, 390, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    await p.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light' })
+    await p.mouse.move(0, 0)
+    for (const button of await settings.locator('button').all()) {
+      const name = (await button.textContent())?.trim() ?? ''
+      const soft = name === 'Refresh' || name.endsWith('Sync now')
+      const background = name === 'Sign out' ? 'rgb(136, 41, 27)' : 'rgb(19, 88, 82)'
+      await expect(button).toHaveCSS('background-color', soft ? 'rgb(230, 241, 235)' : background)
+      await expect(button).toHaveCSS('color', soft ? 'rgb(19, 88, 82)' : 'rgb(255, 255, 255)')
+      const box = await button.boundingBox()
+      const paired = pairs.flat().includes(name)
+      expect(box!.height).toBeLessThanOrEqual(paired && width <= 390 ? 50 : 36)
+      expect(box!.width).toBeLessThan(260)
+    }
+    for (const [left, right] of pairs) {
+      const a = (await settings.getByRole('button', { name: left }).boundingBox())!
+      const b = (await settings.getByRole('button', { name: right }).boundingBox())!
+      expect(a.y).toEqual(b.y)
+      expect(a.height).toEqual(b.height)
+      expect(a.x + a.width).toBeLessThan(b.x)
+      expect(b.x + b.width).toBeLessThanOrEqual(width)
+    }
+    const refresh = settings.getByRole('button', { name: 'Refresh' })
+    await refresh.hover()
+    await expect(refresh).toHaveCSS('background-color', 'rgb(219, 234, 225)')
+    await signOut.hover()
+    await expect(signOut).toHaveCSS('background-color', 'rgb(110, 32, 22)')
+  }
 })
 test('capture, search, manual card and export', async ({ page: p }) => {
   await p.getByLabel('Capture a thought').fill('一分钟成交量 daily bar')

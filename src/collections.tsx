@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Ellipsis, FolderCog, Plus, Trash2 } from 'lucide-react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { collectionProblem, inCollection, normalize } from '../shared/core'
+import { matchPath, useLocation, useNavigate } from 'react-router-dom'
+import { collectionDeletion, collectionProblem, inCollection, normalize } from '../shared/core'
 import { send, state as s } from './store'
 import { collections, Marker, Modal } from './ui'
 
@@ -223,7 +223,8 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
 
   const to = deleting ? null : name.trim()
   const problem = collectionProblem(s, from, to)
-  const count = from ? s.notes.filter((n) => inCollection(n.folder, from)).length : 0
+  const deletion = deleting && from ? collectionDeletion(s, from) : null
+  const count = deletion ? Object.keys(deletion.versions).length : 0
   const nested = from && collections().some((f) => f !== from && inCollection(f, from))
   const title = deleting ? 'Delete collection?' : from ? 'Edit collection' : 'New collection'
   return (
@@ -233,11 +234,15 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
         onSubmit={(e) => {
           e.preventDefault()
           if (problem || to === from) return
-          send({ op: 'collection', from, to }, () => {
+          send(deletion ?? { op: 'collection', from, to }, () => {
             const params = new URLSearchParams(loc.search)
             const current = params.get('folder')
-            if (from && current && inCollection(current, from)) {
-              params.set('folder', (to ?? 'Inbox') + current.slice(from.length))
+            const selected = matchPath('/library/:id', loc.pathname)?.params.id
+            if (deletion && ((current && inCollection(current, deletion.from)) ||
+              (selected && selected in deletion.versions))) {
+              go('/library', { replace: true })
+            } else if (from && to && current && inCollection(current, from)) {
+              params.set('folder', to + current.slice(from.length))
               go({ pathname: loc.pathname, search: params.toString() }, { replace: true })
             }
             close()
@@ -246,14 +251,13 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
       >
         {deleting ? (
           <p>
-            Delete <strong>{from}</strong>?{' '}
+            Delete <strong>{from}</strong>{nested && ' and its subcollections'}?{' '}
             {count > 0 && (
               <>
-                {count} {count === 1 ? 'note moves' : 'notes move'} to Inbox.{' '}
+                {count} {count === 1 ? 'note will move' : 'notes will move'} to Trash.
+                You can restore {count === 1 ? 'it' : 'them'} from there.
               </>
             )}
-            {nested && 'Subcollections move under Inbox. '}
-            No notes will be deleted.
           </p>
         ) : (
           <label>

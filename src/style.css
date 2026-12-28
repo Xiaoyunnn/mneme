@@ -398,7 +398,7 @@ aside button {
 }
 .folder-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
 }
 .folder-row button {
   flex: none;
@@ -409,18 +409,25 @@ aside button {
 .folders a {
   flex: 1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
   min-height: 44px;
-  padding: 0 6px 0 14px;
+  padding: 10px 6px 10px 14px;
   font-size: 0.94rem;
+}
+.folders .marker {
+  align-items: flex-start;
+}
+.folders .marker svg {
+  height: 1lh;
 }
 .folder-row a:only-child {
   padding-right: 50px;
 }
 .folders small {
   flex: none;
+  line-height: 1lh;
 }
 .collection-form footer {
   flex-wrap: wrap;
@@ -959,7 +966,7 @@ time,
 .prose {
   margin: 34px 0 35px;
   font-size: 1.11rem;
-  line-height: 1.65;
+  line-height: 1.5;
 }
 .prose a,
 .stack a {
@@ -971,58 +978,119 @@ time,
   margin-inline: -4px;
   box-decoration-break: clone;
 }
-.prose p {
-  margin: 8px 0 18px;
+/* GitHub Markdown spacing inside the note, independent of reader controls. */
+.prose :where(p, blockquote, ul, ol, .table, pre, details) {
+  margin-block: 0 1rem;
 }
-.prose ul,
-.prose ol {
+.prose :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.5rem 1rem;
+  line-height: 1.25;
+}
+.prose :is(h1, h2) {
+  padding-bottom: 0.3em;
+}
+.prose hr {
+  margin-block: 1.5rem;
+  height: 0.25em;
+  border: 0;
+  background: var(--border);
+}
+.prose :is(ul, ol) {
   list-style: revert;
-  margin-left: 24px;
+  padding-inline-start: 2em;
 }
-.table {
+.prose :is(ul, ol) :is(ul, ol) {
+  margin-block: 0;
+}
+.prose li + li {
+  margin-top: 0.25em;
+}
+.prose li > p {
+  margin-top: 1rem;
+}
+.prose .task-list-item {
+  list-style: none;
+}
+.prose .task-list-item + .task-list-item {
+  margin-top: 0.25rem;
+}
+.prose .task-list-item input[type='checkbox'] {
+  display: inline-grid;
+  vertical-align: middle;
+  margin: 0 0.2em 0.25em -1.4em;
+  cursor: default;
+}
+.prose code {
+  padding: 0.2em 0.4em;
+  font-size: 85%;
+  white-space: break-spaces;
+  background: var(--sidebar);
+  border-radius: 6px;
+}
+.prose :is(h1, h2, h3, h4, h5, h6) code {
+  padding: 0 0.2em;
+  font-size: inherit;
+}
+.prose pre {
+  padding: 1rem;
+  overflow: auto;
+  font-size: 85%;
+  line-height: 1.45;
+}
+.prose pre code {
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+.prose .table {
+  display: block;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
 }
-table {
+.prose table {
   width: 100%;
+  border-spacing: 0;
   text-align: left;
   font-size: 1rem;
 }
-th,
-td {
-  padding: 9px 20px;
+.prose :is(th, td) {
+  padding: 6px 13px;
 }
-tr + tr,
-tbody {
+.prose tr + tr,
+.prose tbody {
   border-top: 1px solid var(--border);
 }
-td strong {
+.prose td strong {
   color: var(--orange);
 }
-th {
+.prose th {
   background: var(--sidebar);
   color: var(--muted);
   font-size: 0.9rem;
 }
-blockquote {
-  margin: 27px 0;
+.prose blockquote {
   background: #fcf4e6;
   color: #213e40;
-  padding: 16px 20px 12px 50px;
+  padding: 0.5rem 1rem;
   border-radius: 13px;
   font-size: 1rem;
-  line-height: 1.46;
 }
-blockquote strong {
+.prose blockquote > strong:first-child {
   color: #98400a;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-left: -30px;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  line-height: 1;
 }
-blockquote p {
-  margin: 6px 0 0 !important;
+.prose > :first-child,
+.prose blockquote > :first-child {
+  margin-top: 0;
+}
+.prose > :last-child,
+.prose :is(blockquote, td) > :last-child {
+  margin-bottom: 0;
 }
 summary {
   font-size: 1.5rem;
@@ -1049,6 +1117,51 @@ summary {
 .page button,
 .modal button {
   justify-content: start;
+}
+.settings button {
+  position: relative;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  background: #135852;
+  color: white;
+}
+/* Keep the tap target at least 44px tall. */
+.settings button::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
+}
+.settings button:enabled:hover {
+  background: #0a4844;
+}
+.settings button.soft {
+  background: #e6f1eb;
+  color: #135852;
+}
+.settings button.soft:enabled:hover {
+  background: #dbeae1;
+}
+.settings button.danger {
+  background: #88291b;
+}
+.settings button.danger:enabled:hover {
+  background: #6e2016;
+}
+.backup-actions {
+  display: flex;
+  gap: 10px;
+}
+@media (max-width: 440px) {
+  .backup-actions button {
+    padding-inline: 8px;
+    line-height: 1.3;
+    text-wrap: balance;
+  }
 }
 .note-actions > :is(a, button) {
   display: flex;
@@ -1475,9 +1588,6 @@ form:not(.capture) {
   }
 }
 
-.table {
-  display: block;
-}
 .cardbar a.primary {
   color: white;
 }

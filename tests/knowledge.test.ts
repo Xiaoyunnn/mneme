@@ -6,6 +6,7 @@ import {
   empty,
   draft,
   collectionNames,
+  collectionDeletion,
   apply,
   dispatch,
   uid,
@@ -35,7 +36,7 @@ test('new editor notes require a title and body without changing Markdown or raw
   assert.equal(save('标题', '    code\n').notes[0].body, '    code\n')
   assert.equal(save('', 'A quick thought', 'Web').captures[0].raw, 'A quick thought')
 })
-test('collection changes are atomic, replayable and preserve evidence and review progress', () => {
+test('deleting a collection trashes nested notes atomically and preserves original captures', () => {
   const s = seed()
   s.prefs.folders = ['Trading', 'Trading/Empty', 'Trading desk']
   s.notes[1].folder = 'Trading/Spreads'
@@ -52,23 +53,40 @@ test('collection changes are atomic, replayable and preserve evidence and review
   assert.equal(renamed.notes[0].history[0].folder, 'Trading')
   assert.equal(renamed.notes[0].v, 2)
   assert.equal(renamed.notes[2].v, 1)
-  const moved = dispatch(renamed, { op: 'collection', from: 'Markets', to: null })
-  assert.deepEqual(moved.prefs.folders, ['Inbox/Empty', 'Trading desk'])
-  assert.equal(moved.notes[0].folder, 'Inbox')
-  assert.equal(moved.notes[1].folder, 'Inbox/Spreads')
-  assert.deepEqual(
-    moved.notes.map((m) => [m.id, m.status, m.body]),
-    s.notes.map((m) => [m.id, m.status, m.body]),
-  )
-  assert.deepEqual(moved.captures, s.captures)
-  assert.deepEqual(moved.events, s.events)
-  assert(moved.cards.every((c) => eligible(moved, c)))
-  assert.equal(collectionNames(moved).includes('Markets'), false)
-  assert.throws(() => dispatch(moved, { op: 'collection', from: 'Inbox', to: null }), /default/)
+  const deletion = { key: uid(), action: collectionDeletion(renamed, 'Markets') }
+  const trashed = apply(renamed, deletion)
+  assert.equal(apply(trashed, deletion), trashed)
+  assert.deepEqual(trashed.prefs.folders, ['Trading desk'])
+  assert(!collectionNames(trashed).some((f) => f.startsWith('Markets')))
+  for (const [i, n] of renamed.notes.entries()) {
+    if (n.folder.startsWith('Markets') && n.status !== 'trash') {
+      assert.equal(trashed.notes[i].status, 'trash')
+      assert.equal(trashed.notes[i].v, n.v + 1)
+      assert.equal(trashed.notes[i].body, n.body)
+    } else assert.deepEqual(trashed.notes[i], n)
+  }
+  assert.deepEqual(trashed.captures, s.captures)
+  assert.deepEqual(trashed.events, s.events)
+  assert(trashed.cards.every((c) => eligible(trashed, c) === !c.stale))
+  assert(trashed.cards.some((c) => c.stale))
+  const child = trashed.notes[1]
+  const restored = dispatch(trashed, { op: 'status', id: child.id, v: child.v, status: 'active' })
+  assert(collectionNames(restored).includes('Markets/Spreads'))
+  assert.throws(() => dispatch(trashed, collectionDeletion(trashed, 'Inbox')), /default/)
   for (const to of ['  ', 'trading', 'Trading/Child', 'Bad/../path', 'engineering']) {
     const from = to === 'trading' ? null : 'Trading'
     assert.throws(() => dispatch(s, { op: 'collection', from, to }))
   }
+})
+test('stale collection deletions cannot trash new or edited notes on sync', () => {
+  const s = seed()
+  const deletion = collectionDeletion(s, 'Trading')
+  const added = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft('New', 'Trading/Sub') })
+  const n = s.notes[0]
+  const edited = dispatch(s, { op: 'save', id: n.id, v: n.v, data: { ...n, body: 'Edited' } })
+  assert.throws(() => dispatch(added, deletion), /Conflict/)
+  assert.throws(() => dispatch(edited, deletion), /Conflict/)
+  assert.throws(() => dispatch(s, { op: 'collection', from: 'Trading', to: null }), /Conflict/)
 })
 test('collection operations keep excluded notes private without excluding the entire Inbox', () => {
   const s = seed()
@@ -76,7 +94,7 @@ test('collection operations keep excluded notes private without excluding the en
   const renamed = dispatch(s, { op: 'collection', from: 'Trading', to: '市场' })
   assert.deepEqual(renamed.prefs.blocked, ['市场', '市场/Child', 'Personal'])
   assert(!allowed(renamed, renamed.notes[0]))
-  const deleted = dispatch(renamed, { op: 'collection', from: '市场', to: null })
+  const deleted = dispatch(renamed, collectionDeletion(renamed, '市场'))
   assert.deepEqual(deleted.prefs.blocked, ['Personal'])
   assert.equal(deleted.notes[0].allow, false)
   assert(!allowed(deleted, deleted.notes[0]))

@@ -43,18 +43,29 @@ import {
   type Draft,
   type Asset,
 } from '../shared/core'
+
+// Carry the active collection between Library views without copying transient
+// actions such as search, edit or history to the next note.
+function useCollectionPath() {
+  const [params] = useSearchParams()
+  const folder = params.get('folder')
+  return (path: string) =>
+    folder ? path + (path.includes('?') ? '&' : '?') + 'folder=' + encodeURIComponent(folder) : path
+}
+
 export function Actions({ n, trigger }: { n: Note; trigger: ReactNode }) {
   const go = useNavigate()
+  const withCollection = useCollectionPath()
   const { id, v } = n
   const loc = useLocation()
   return (
     <Modal key={v + loc.search + loc.pathname} className="note-actions" title={title(n)} button={trigger}>
-      <Link to={url(n) + '?edit'} state={{ fromApp: true }}>
+      <Link to={withCollection(url(n) + '?edit')} state={{ fromApp: true }}>
         Edit note
       </Link>
-      <Link to={url(n) + '?history'}>Version history</Link>
-      <Link to={url(n) + '?source'}>Original captures</Link>
-      <Link to={url(n) + '?cards'}>Review cards</Link>
+      <Link to={withCollection(url(n) + '?history')}>Version history</Link>
+      <Link to={withCollection(url(n) + '?source')}>Original captures</Link>
+      <Link to={withCollection(url(n) + '?cards')}>Review cards</Link>
       {(['active', 'archived', 'trash'] as const)
         .filter((t) => n.status !== t)
         .map((status) => (
@@ -62,7 +73,7 @@ export function Actions({ n, trigger }: { n: Note; trigger: ReactNode }) {
             key={status}
             onClick={() => {
               send({ op: 'status', id, v, status })
-              go('/library')
+              go(withCollection('/library'))
             }}
           >
             {status === 'active' ? 'Restore' : status === 'trash' ? 'Move to trash' : 'Archive'}
@@ -73,7 +84,7 @@ export function Actions({ n, trigger }: { n: Note; trigger: ReactNode }) {
           onClick={() => {
             if (confirm('Permanently delete this note and associated cards?')) {
               send({ op: 'delete', id, v })
-              go('/library')
+              go(withCollection('/library'))
             }
           }}
         >
@@ -119,6 +130,7 @@ function AssetView({ a }: { a: Asset }) {
   )
 }
 export function Content({ n }: { n: Note }) {
+  const withCollection = useCollectionPath()
   const body = n.body
     .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
     .replace(/(!?)\[\[([^\]]+)]]/g, (_, bang, name) =>
@@ -139,7 +151,7 @@ export function Content({ n }: { n: Note }) {
               } catch {
                 /* malformed link */
               }
-              return m ? <Link to={url(m)}>{children}</Link> : <span>{children} (?)</span>
+              return m ? <Link to={withCollection(url(m))}>{children}</Link> : <span>{children} (?)</span>
             }
             return /^https?:\/\//.test(href || '') ? (
               <a href={href} target="_blank" rel="noreferrer">
@@ -188,6 +200,7 @@ const split = (v: string) =>
     .filter(Boolean)
 function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
   const go = useNavigate()
+  const withCollection = useCollectionPath()
   const loc = useLocation()
   const key = 'mneme:' + owner + ':editor:' + (n?.id ?? 'new:' + folder)
   // Keep an unfinished draft in this tab, including the version the user started from.
@@ -215,7 +228,7 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
   function close() {
     sessionStorage.removeItem(key)
     if (loc.state?.fromApp) go(-1)
-    else go(n ? url(n) : '/library', { replace: true })
+    else go(withCollection(n ? url(n) : '/library'), { replace: true })
   }
   async function save() {
     if (!canSave) return
@@ -226,7 +239,7 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
       const target = conflict ? uid() : id
       if (send({ op: 'save', id: target, v: conflict ? 0 : v, data: { ...data, files: assets } })) {
         sessionStorage.removeItem(key)
-        go('/library/' + target, { replace: true })
+        go(withCollection('/library/' + target), { replace: true })
       }
     } catch (e) {
       notify((e as Error).message)
@@ -412,22 +425,23 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
 }
 function Evidence({ n }: { n: Note }) {
   const go = useNavigate()
+  const withCollection = useCollectionPath()
   const [params] = useSearchParams()
   const mode = ['history', 'source', 'cards', 'create'].find((k) => params.has(k))
   const [card, set] = useState<Card>()
   const cards = s.cards.filter((c) => c.sources.some((x) => x.id === n.id))
   const close = () => {
     set(undefined)
-    go(url(n))
+    go(withCollection(url(n)))
   }
   return (
     <>
       <footer className="cardbar">
-        <Link to="?cards">
+        <Link to={withCollection('?cards')}>
           <Layers />
           {cards.length} review cards
         </Link>
-        <Link className="primary" to="?create">
+        <Link className="primary" to={withCollection('?create')}>
           <Plus />
           Create a card
         </Link>
@@ -494,7 +508,7 @@ function Evidence({ n }: { n: Note }) {
                 {c.question}
               </button>
             ))}
-            <Link to="?create">Create a card</Link>
+            <Link to={withCollection('?create')}>Create a card</Link>
           </>
         )}
         {(mode === 'create' || card) && <CardForm n={n} c={card} close={close} />}
@@ -503,6 +517,7 @@ function Evidence({ n }: { n: Note }) {
   )
 }
 function Reader({ n }: { n: Note }) {
+  const withCollection = useCollectionPath()
   const loc = useLocation(),
     [params] = useSearchParams()
   const back = loc.state?.back
@@ -511,7 +526,7 @@ function Reader({ n }: { n: Note }) {
   return (
     <section className="reader" key={n.id}>
       <header>
-        <Link className={back ? '' : 'mobile'} aria-label="Back" to={back || '/library'}>
+        <Link className={back ? '' : 'mobile'} aria-label="Back" to={back || withCollection('/library')}>
           <ArrowLeft />
           {back && 'Back'}
         </Link>
@@ -540,7 +555,7 @@ function Reader({ n }: { n: Note }) {
           <>
             <h1>{title(n)}</h1>
             <div className="metadata">
-              <Link to="?source">
+              <Link to={withCollection('?source')}>
                 <Send />
                 {raw?.source}
               </Link>{' '}
@@ -554,7 +569,7 @@ function Reader({ n }: { n: Note }) {
                 })}
               </span>{' '}
               · <span>{Math.ceil(n.body.length / 350) || 1} min read</span>
-              <Link to="?edit" state={{ fromApp: true }} aria-label="Edit">
+              <Link to={withCollection('?edit')} state={{ fromApp: true }} aria-label="Edit">
                 <Pencil />
               </Link>
             </div>
@@ -568,7 +583,7 @@ function Reader({ n }: { n: Note }) {
               <details open>
                 <summary>Related notes</summary>
                 {links.map((m) => (
-                  <Link key={m.id} to={url(m)}>
+                  <Link key={m.id} to={withCollection(url(m))}>
                     <Link2 />
                     {title(m)}
                   </Link>
@@ -592,7 +607,7 @@ function Reader({ n }: { n: Note }) {
                 return (
                   <section key={m.id}>
                     <h2>{p?.reason || 'Exact match'}</h2>
-                    <Link to={url(m)}>{title(m)}</Link>
+                    <Link to={withCollection(url(m))}>{title(m)}</Link>
                     <pre>{p?.quotes.join('\n') || m.body}</pre>
                     <pre>+ {p?.a === n.id ? p.proposal : m.body}</pre>
                     {(['merge', 'link', 'separate', 'dismiss'] as const).map((action) => (
@@ -626,6 +641,7 @@ let scroll = 0,
   query = '',
   filter = 'All notes'
 export function Library() {
+  const withCollection = useCollectionPath()
   const { id } = useParams(),
     go = useNavigate(),
     location = useLocation(),
@@ -690,11 +706,7 @@ export function Library() {
             className="primary"
             aria-label="New note"
             disabled={id === 'new'}
-            onClick={() =>
-              go('/library/new' + (folder ? '?folder=' + encodeURIComponent(folder) : ''), {
-                state: { fromApp: true },
-              })
-            }
+            onClick={() => go(withCollection('/library/new'), { state: { fromApp: true } })}
           >
             <Plus />
           </button>
@@ -749,7 +761,7 @@ export function Library() {
         </header>
         <div ref={ref} onScroll={(e) => (scroll = e.currentTarget.scrollTop)}>
           {list.map((m) => (
-            <Link to={url(m)} key={m.id} aria-current={n === m ? 'page' : undefined}>
+            <Link to={withCollection(url(m))} key={m.id} aria-current={n === m ? 'page' : undefined}>
               <strong>{title(m)}</strong>
               <p>{m.aliases[0] || m.body}</p>
               <Marker n={m} />

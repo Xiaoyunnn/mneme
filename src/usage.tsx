@@ -33,7 +33,9 @@ export function UsagePanel() {
     <section className="stack">
       <header>
         <h2>AI usage</h2>
-        <button onClick={load}>Refresh</button>
+        <button className="soft" onClick={load}>
+          Refresh
+        </button>
       </header>
       {data ? <Dashboard data={data} /> : error}
       {data?.jobs.map((j) => (

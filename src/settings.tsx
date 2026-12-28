@@ -101,14 +101,13 @@ export function Settings() {
     send({ op: 'prefs', data: { ...p, ...data } })
   }
   return (
-    <main className="page stack">
-      <header>
-        <h1>Settings</h1>
-        <Link to="/">Today</Link>
-      </header>
-      <button onClick={() => void sync()}>{status} · Sync now</button>
+    <main className="page stack settings">
+      <h1>Settings</h1>
+      <button className="soft" onClick={() => void sync()}>
+        {status} · Sync now
+      </button>
       {conflicts.map((x) => (
-        <div key={x.key}>
+        <div className="stack" key={x.key}>
           <pre>{JSON.stringify(x.action, null, 2)}</pre>
           {x.action.op === 'save' && (
             <button
@@ -132,16 +131,20 @@ export function Settings() {
         Trusted device · offline notes and review
       </label>
       <h2>Review & Telegram</h2>
-      {(['limit', 'time', 'language'] as const).map((k, i) => (
-        <label key={k}>
-          {['Daily cards', 'Delivery time', 'Question language (blank follows note)'][i]}
-          <input
-            type={['number', 'time', 'text'][i]}
-            defaultValue={p[k]}
-            onBlur={(e) => change({ [k]: i ? e.target.value : +e.target.value })}
-          />
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(150px,1fr)] gap-2">
+        <label>
+          Daily cards
+          <input type="number" defaultValue={p.limit} onBlur={(e) => change({ limit: +e.target.value })} />
         </label>
-      ))}
+        <label>
+          Delivery time
+          <input type="time" defaultValue={p.time} onBlur={(e) => change({ time: e.target.value })} />
+        </label>
+      </div>
+      <label>
+        Question language (blank follows note)
+        <input type="text" defaultValue={p.language} onBlur={(e) => change({ language: e.target.value })} />
+      </label>
       {(['telegram', 'delivery'] as const).map((k) => (
         <label key={k}>
           <input type="checkbox" checked={p[k]} onChange={() => change({ [k]: !p[k] })} />
@@ -202,7 +205,9 @@ export function Settings() {
       ))}
       <UsagePanel />
       <Portable />
-      <button onClick={logout}>Sign out</button>
+      <button className="danger" onClick={logout}>
+        Sign out
+      </button>
     </main>
   )
 }

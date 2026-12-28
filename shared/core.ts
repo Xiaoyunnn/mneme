@@ -205,6 +205,7 @@ export const operation = z.discriminatedUnion('op', [
     op: z.literal('collection'),
     from: str.min(1).max(300).nullable(),
     to: str.trim().min(1).max(300).nullable(),
+    versions: z.record(id, num).optional(),
   }),
   z.object({ op: z.literal('pin'), id, value: flag }),
   z.object({
@@ -228,9 +229,16 @@ export const envelope = z.object({ key: id, action: operation })
 export type Envelope = z.infer<typeof envelope>
 export const note = (s: State, id: string) => s.notes.find((n) => n.id === id)
 export const active = (n: Note) => n.status === 'active'
-export const collectionNames = (s: State) =>
-  [...new Set([...s.notes.map((n) => n.folder), ...s.prefs.folders])].filter(Boolean)
+export function collectionNames(s: State) {
+  const folders = s.notes.filter((n) => n.status !== 'trash').map((n) => n.folder)
+  return [...new Set([...folders, ...s.prefs.folders])].filter(Boolean)
+}
 export const inCollection = (name: string, root: string) => name === root || name.startsWith(root + '/')
+export function collectionDeletion(s: State, from: string) {
+  const members = s.notes.filter((n) => n.status !== 'trash' && inCollection(n.folder, from))
+  const versions = Object.fromEntries(members.map((n) => [n.id, n.v]))
+  return { op: 'collection', from, to: null, versions } as const
+}
 const excluded = (blocked: string[], folder: string) => blocked.some((f) => inCollection(folder, f))
 const shareable = (s: State, n: Note) =>
   n.allow &&
@@ -360,27 +368,25 @@ function revise(n: Note, data: Draft, author: string, now: number, refs = n.capt
   if (n.title && n.title !== data.title && !aliases.includes(n.title)) aliases.push(n.title)
   Object.assign(n, draftSchema.parse(data), { author, at: now, v: n.v + 1, captures: refs, aliases })
 }
-// A null source creates a collection. A null destination removes it without deleting notes.
+// A null source creates a collection. A null destination trashes its contents.
 export function collectionProblem(s: State, from: string | null, to: string | null) {
   const names = collectionNames(s)
   if (from === 'Inbox') return 'Inbox is the default collection.'
   if (from && !names.includes(from)) return 'This collection no longer exists.'
-  if (to === null && !from) return 'Choose a collection.'
-  if (to !== null) {
-    if (!to.trim()) return 'Enter a collection name.'
-    if (to.split('/').some((part) => !part.trim() || ['.', '..'].includes(part.trim())))
-      return 'Name each collection in the path.'
-    if (normalize(to) === 'inbox') return 'Inbox is the default collection.'
-    if (from && inCollection(normalize(to), normalize(from)) && normalize(from) !== normalize(to))
-      return 'Choose a name outside this collection.'
-    if (!from && s.prefs.folders.length >= 200) return 'The collection limit has been reached.'
-  }
+  if (to === null) return from ? undefined : 'Choose a collection.'
+  if (!to.trim()) return 'Enter a collection name.'
+  if (to.split('/').some((part) => !part.trim() || ['.', '..'].includes(part.trim())))
+    return 'Name each collection in the path.'
+  if (normalize(to) === 'inbox') return 'Inbox is the default collection.'
+  if (from && inCollection(normalize(to), normalize(from)) && normalize(from) !== normalize(to))
+    return 'Choose a name outside this collection.'
+  if (!from && s.prefs.folders.length >= 200) return 'The collection limit has been reached.'
   const existing = new Set(names.filter((f) => !from || !inCollection(f, from)).map(normalize))
   const moving = from ? names.filter((f) => inCollection(f, from)) : ['']
   for (const f of moving) {
-    const next = (to ?? 'Inbox') + f.slice(from?.length ?? 0)
+    const next = to + f.slice(from?.length ?? 0)
     if (next.length > 300) return 'A resulting collection name exceeds 300 characters.'
-    if ((to || f !== from) && existing.has(normalize(next))) return 'That collection already exists.'
+    if (existing.has(normalize(next))) return 'That collection already exists.'
   }
 }
 export function apply(
@@ -448,8 +454,20 @@ export function apply(
         s.prefs.folders.push(to!)
         break
       }
-      const move = (f: string) => (inCollection(f, from) ? (to ?? 'Inbox') + f.slice(from.length) : f)
-      s.prefs.folders = s.prefs.folders.filter((f) => to || f !== from).map(move)
+      if (to === null) {
+        // Reject stale offline requests and older clients that promised to keep the notes.
+        const current = collectionDeletion(s, from).versions
+        const expected = a.versions
+        check(
+          expected && Object.keys(current).length === Object.keys(expected).length &&
+            Object.entries(current).every(([id, v]) => expected[id] === v),
+          'Conflict – review the collection before deleting it.',
+        )
+      }
+      const move = (f: string) => (to && inCollection(f, from) ? to + f.slice(from.length) : f)
+      s.prefs.folders = to
+        ? s.prefs.folders.map(move)
+        : s.prefs.folders.filter((f) => !inCollection(f, from))
       const before = s.prefs.blocked
       const blocked = to ? before.map(move) : before.filter((f) => !inCollection(f, from))
       if (to && excluded(before, from) && !excluded(blocked, to)) blocked.push(to)
@@ -460,7 +478,9 @@ export function apply(
         const folder = move(m.folder)
         // Moving out of an excluded folder must never make its notes public to AI.
         const allow = m.allow && (!excluded(before, m.folder) || excluded(s.prefs.blocked, folder))
+        if (!to && m.status === 'trash' && allow === m.allow) continue
         revise(m, { ...m, folder, allow }, author, now)
+        if (!to) m.status = 'trash'
       }
       break
     }
