@@ -32,12 +32,49 @@ test('screens', async ({ page: p }) => {
   await p.reload()
   await expect(p.getByText('Card 3 of 5')).toBeVisible()
 })
+test('Markdown font sizes follow GitHub on desktop and mobile', async ({ page: p }) => {
+  await p.goto('/library/new')
+  await p.getByLabel('Title').fill('Font sizes')
+  const blocks = [
+    '# Heading',
+    '## Heading with `code`',
+    '### Heading',
+    '#### Heading',
+    '##### Heading',
+    '###### Heading',
+    'Paragraph with `code` and a footnote.[^1]',
+    '> Quote',
+    '| Column |\n| --- |\n| Value |',
+    '```\nexample\n```',
+    '[^1]: Footnote text.',
+  ]
+  await p.getByLabel('Markdown').fill(blocks.join('\n\n'))
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  const body = p.locator('.prose')
+  for (const width of [1440, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    for (const [index, size] of [32, 24, 20, 16, 14, 13.6].entries()) {
+      const heading = body.locator(`:scope > h${index + 1}`)
+      await expect(heading).toHaveCSS('font-size', `${size}px`)
+      await expect(heading).toHaveCSS('padding-bottom', '0px')
+    }
+    for (const selector of [':scope > p', 'blockquote p', 'th', 'td']) {
+      await expect(body.locator(selector)).toHaveCSS('font-size', '16px')
+    }
+    await expect(body.locator('h2 code')).toHaveCSS('font-size', '24px')
+    await expect(body.locator('p code')).toHaveCSS('font-size', '13.6px')
+    await expect(body.locator('pre code')).toHaveCSS('font-size', '13.6px')
+    await expect(body.locator('sup')).toHaveCSS('font-size', '12px')
+    await expect(body.locator('.footnotes p')).toHaveCSS('font-size', '12px')
+  }
+})
 test('Markdown spacing and long code stay within the note reader', async ({ page: p }) => {
   await p.goto('/library/new')
   await p.getByLabel('Title').fill('Spacing sample')
   const blocks = [
     '# Notes',
     'First paragraph with `inline code`.',
+    '[Source](https://example.com) and [[Trading sessions and date boundaries]].',
     '## Findings',
     '- First\n  - Nested\n- Second',
     '> Evidence with **emphasis**.',
@@ -64,8 +101,15 @@ test('Markdown spacing and long code stay within the note reader', async ({ page
   await expect(body.locator('pre code')).toHaveCSS('padding', '0px')
   await expect(body.locator('hr')).toHaveCSS('margin-top', '24px')
   await expect(body.locator(':scope > p').last()).toHaveCSS('margin-bottom', '0px')
+  const links = body.getByRole('link')
+  await expect(links).toHaveCount(2)
   for (const width of [1440, 320]) {
     await p.setViewportSize({ width, height: 844 })
+    for (const link of await links.all()) {
+      await expect(link).toHaveCSS('text-decoration-line', 'underline')
+      await expect(link).toHaveCSS('text-decoration-style', 'dashed')
+      await expect(link).toHaveCSS('text-underline-offset', '3px')
+    }
     expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     expect(await body.locator('pre').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
   }

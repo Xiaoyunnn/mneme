@@ -963,9 +963,10 @@ time,
   padding: 0;
   margin-inline-end: 4px;
 }
+/* GitHub Markdown sizing and spacing inside the note, independent of reader controls. */
 .prose {
   margin: 34px 0 35px;
-  font-size: 1.11rem;
+  font-size: 16px;
   line-height: 1.5;
 }
 .prose a,
@@ -974,11 +975,12 @@ time,
   text-decoration: underline;
 }
 .prose a {
+  text-decoration-style: dashed;
+  text-underline-offset: 3px;
   padding-inline: 4px;
   margin-inline: -4px;
   box-decoration-break: clone;
 }
-/* GitHub Markdown spacing inside the note, independent of reader controls. */
 .prose :where(p, blockquote, ul, ol, .table, pre, details) {
   margin-block: 0 1rem;
 }
@@ -986,8 +988,32 @@ time,
   margin-block: 1.5rem 1rem;
   line-height: 1.25;
 }
-.prose :is(h1, h2) {
-  padding-bottom: 0.3em;
+.prose h1 {
+  font-size: 2em;
+}
+.prose h2 {
+  font-size: 1.5em;
+}
+.prose h3 {
+  font-size: 1.25em;
+}
+.prose h4 {
+  font-size: 1em;
+}
+.prose h5 {
+  font-size: 0.875em;
+}
+.prose h6 {
+  font-size: 0.85em;
+}
+.prose small {
+  font-size: 90%;
+}
+.prose :is(sub, sup) {
+  font-size: 75%;
+}
+.prose .footnotes {
+  font-size: 12px;
 }
 .prose hr {
   margin-block: 1.5rem;
@@ -1052,7 +1078,7 @@ time,
   width: 100%;
   border-spacing: 0;
   text-align: left;
-  font-size: 1rem;
+  font-size: inherit;
 }
 .prose :is(th, td) {
   padding: 6px 13px;
@@ -1067,14 +1093,12 @@ time,
 .prose th {
   background: var(--sidebar);
   color: var(--muted);
-  font-size: 0.9rem;
 }
 .prose blockquote {
   background: #fcf4e6;
   color: #213e40;
   padding: 0.5rem 1rem;
   border-radius: 13px;
-  font-size: 1rem;
 }
 .prose blockquote > strong:first-child {
   color: #98400a;
