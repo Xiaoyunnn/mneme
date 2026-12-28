@@ -159,7 +159,7 @@ unset BOT HOOK
 
 Verify the URL and last error in [Telegram webhook info](https://core.telegram.org/bots/api#setwebhook). Send a synthetic bilingual thought, check its original capture and search on mobile. Try /help, /random, /open, /ask, /review and /undo. A direct reply to an active prompt is recall. Other text saves by default. Invalid senders receive 403. Jobs are durable before acknowledgment. A failed wake-up is recovered on a scheduled tick. Check failed jobs in Settings. A 503 can indicate missing owner bootstrap, disabled access or a database outage.
 
-Run `npm run test:schedule` locally first. This uses simulated time and no live bot. Then use Test delivery with a due card once live delivery is approved. In Netlify Functions verify `clock` has a five-minute UTC cron and `jobs-background` is present. Enable Daily delivery and set 08:00 SGT, equivalent to 00:00 UTC. The first tick at or after the time catches up within that day. A date key prevents a second daily job. A quiet day creates no message. Check job status without selecting payloads.
+Run `npm run test:schedule` locally first. This uses simulated time and no live bot. Then use Test delivery with a due card once live delivery is approved. In Netlify Functions verify `clock` runs every 15 minutes in UTC (`*/15 * * * *`) and `jobs-background` is present. Enable Daily delivery and set 08:00 SGT, equivalent to 00:00 UTC. Delivery is checked on the quarter hour. Choose a time no later than 23:45 SGT so a check falls on the same day. A date key prevents a second daily job. A quiet day creates no message. Check job status without selecting payloads.
 
 ```sql
 select key,status,tries,lease,error from public.jobs
