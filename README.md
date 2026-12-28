@@ -1,1 +1,87 @@
-# mneme
+# Mneme
+
+A single-owner notebook and spaced review app for English and Chinese. React and Netlify Functions share the operation schema, version checks, source validation and FSRS scheduling. PostgreSQL holds the canonical library. See [deployment](DEPLOYMENT.md) for remote changes and [acceptance checks](CHECKLIST.md) for coverage and limitations.
+
+## Start without credentials
+
+Use Node 24.4.1 and npm 11 on WSL Ubuntu, macOS or Linux. From the repository root with nvm installed, run
+
+```sh
+nvm install
+nvm use
+npm ci
+npm run demo -- --host 127.0.0.1
+```
+
+Visit http://127.0.0.1:5173. Demo mode runs only on loopback with the explicit Vite demo mode. It uses IndexedDB, a synthetic owner and bilingual notes from `shared/seed.ts`. Clear that origin's site data to start again. Avoid storing personal information in the demo. It has no connected account, delivery, live usage ledger or model. The production build excludes its seed module.
+
+Try adding a thought on Today. In Library, search for 成交量, daily bar or include_off_market_trades. Open the Telegram source to compare the raw observation. Use Create a card, optionally add another source and narrow each quote to the exact supporting passage. Start review from Today. Reveal the answer, then choose your rating. Skip moves on without changing the card. Open review options for Recall Feed. Use the profile for Settings on mobile.
+
+## Develop against local Supabase
+
+Enable Docker Desktop WSL integration and keep the checkout in the Linux filesystem. Use a clean development checkout without hosted credentials. The repository already has Supabase CLI configuration and migrations. Leave adequate Docker space for the image set. The CLI's normal start command uses local services.
+
+```sh
+docker info
+npx supabase start
+npx supabase status
+mkdir -p .local
+cp .env.example .local/env
+chmod 600 .local/env
+```
+
+Fill in the two local API keys printed by the CLI. Both URL fields must be local. Leave the owner UUID blank for the first login. For local Google OAuth, create a separate development client as described in [deployment](DEPLOYMENT.md#google-and-owner-bootstrap). Enable only the local Google entry under `auth.external.google` in `supabase/config.jsonc` and export its client ID and secret in the shell before starting Supabase. Restart local services if already running. Run
+
+```sh
+npm run stack
+```
+
+Open http://localhost:8888. The launcher isolates Netlify Dev in `.local/site` with links to the sources, runs offline, reads `.local/env` and disables Telegram. It does not import the repository's private `.env`. The callback accepts a Google session before the app has an owner. Confirm the UUID and Google identity in local Studio, execute [bootstrap SQL](scripts/bootstrap.sql) with that UUID and put it into `MNEME_OWNER_ID` in `.local/env`. Restart the stack and reload. The app starts empty. Use the demo for fixtures. No cloud keys are needed for the demo or normal verification. The local integration mode needs a development OAuth client for real Google sign-in.
+
+```sh
+curl -i http://localhost:8888/library/test
+curl -i http://localhost:8888/auth/callback
+curl -i -X POST http://localhost:8888/api/mneme
+curl -i http://localhost:8888/api/telegram
+curl -i http://localhost:8888/api/mirror
+curl -i http://localhost:8888/api/missing
+```
+
+Expect HTML for the first two, JSON 401 for the third, then 403, 403 and 404. A 200 HTML response for an API route indicates a routing error.
+
+## Verify locally
+
+Stop development servers on 5173 and 5175 before running Playwright. Default browser is installed Google Chrome. On fresh WSL use the Chromium commands below. Python tests use the standard library with Python 3.10 or later.
+
+```sh
+npm run check
+npm run lint
+npm test
+npm run test:schedule
+npm run build
+npx playwright install --with-deps chromium
+CI=1 npm run browser
+# Or run lint, tests, build and browser together
+CI=1 npm run verify
+```
+
+For independent SQL verification use this **disposable** loopback instance. Only use the test port for this container. The runner creates mock auth and Storage schemas, local roles and a temporary database, applies the actual migrations, tests two concurrent connections, then drops that temporary database. It has no hosted connection option.
+
+```sh
+docker run -d --rm --name mneme-test-pg -e POSTGRES_PASSWORD=mneme-local-only -p 127.0.0.1:55439:5432 pgvector/pgvector:pg17
+docker exec mneme-test-pg pg_isready -U postgres
+npm run test:db
+docker stop mneme-test-pg
+```
+
+For an additional full-service check, start a **fresh disposable local checkout** using the local steps above. Verify a second Google user is denied before and after owner setup. Upload an image, download it as the owner, then check direct Storage access and API access with the other identity. Sign out and inspect IndexedDB. Do not reset any hosted project.
+
+The browser suite captures [Today](screens/Today.png), [Library](screens/Library.png), [mobile Today](screens/Phone.png), [before reveal](screens/Prompt.png), [after reveal](screens/Review.png) and dark layouts at 320 and 800. The `screens/compare-*.png` files show the reference on the left and implementation on the right. Phones omit simulated hardware and status bars. The real FSRS intervals, adaptive dates, question classification, excerpts, stronger contrast and tap areas can differ. A production-mode build with a synthetic authenticated API adapter verifies the service worker, IDB replay and dashboard. It never calls a provider.
+
+## Design and limits
+
+- A single owner row holds a small versioned JSON aggregate with immutable captures, editable notes, prior versions, links, settings, review sessions and events. A compare-and-swap transaction maintains search and due-card projections, incremental changes and durable jobs. This deliberately favors a personal library of short notes. Each sync transfers the snapshot. Keep the serialized vault comfortably below 4 MB including history. Attachments are separate, up to 4 MB each. Split very large notes and exports before importing. Request and response sizes, database storage and job runtimes still apply.
+- Clock checks use Asia/Singapore by default. Daily delivery is opt-in. The scheduler also drains expired or retryable jobs. SQL claims, Telegram update keys and stable operation IDs tolerate replay. A crash after Telegram accepts a message but before its receipt is stored can still cause a repeat notification. Grades and captures are independently deduplicated.
+- Enable trusted storage explicitly. It retains the 15 most recently edited entries, bookmarks and session dependencies, plus queued operations. Attachments require a connection. A short session journal covers reload during writes. Resolve conflicts from Settings. Sign-out asks before discarding pending work. Browser eviction can erase unsynced work. Treat device access as access to the local copy. Reconnect to refresh permissions and use a single tab for offline work.
+- Images and PDFs stay in private Storage. Remote Markdown images are blocked. AI consumes permitted text only. Requests with no verified price are denied, including image inference. Exact matches and manual review continue without AI. Use short, precise quotes when making cards. A changed supporting quote or a restricted source suspends the card. Reconcile it through the source's review cards.
+- The mirror reads active notes including the owner's private ones. Keep its token as sensitive as the vault. Model and Telegram privacy preferences are separate from authorized owner exports. See [portability](DEPLOYMENT.md#portability-and-rollback).

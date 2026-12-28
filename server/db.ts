@@ -1,0 +1,97 @@
+import { createClient } from '@supabase/supabase-js'
+import { createHash } from 'node:crypto'
+import { allowed, empty, searchText, type State, type Note, type Op, apply, uid } from '../shared/core'
+export const env = process.env
+export const zone = env.APP_TIMEZONE || 'Asia/Singapore'
+export const hash = (s: string | Buffer) => createHash('sha256').update(s).digest('hex')
+export const production = () =>
+  env.CONTEXT === 'production' || (!env.CONTEXT && env.MNEME_PRODUCTION === 'true')
+export const local = () =>
+  /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(env.SUPABASE_URL || '') &&
+  !env.CONTEXT?.includes('preview') &&
+  !production()
+export function connection() {
+  const o = env.MNEME_OWNER_ID
+  if (!o || !env.SUPABASE_SECRET_KEY || !env.SUPABASE_URL || (!production() && !local()))
+    throw Error('Owner not configured')
+  const db = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+  async function read() {
+    const { data, error } = await db.from('vault').select('rev,body').eq('owner', o!).single()
+    if (error || !data) throw Error('Owner unavailable')
+    return { rev: data.rev as number, s: (data.body ?? empty()) as State }
+  }
+  async function rpc<T>(fn: string, args: object = {}): Promise<T> {
+    const { data, error } = await db.rpc(fn, { o, ...args })
+    if (error) throw Error('Database unavailable')
+    return data
+  }
+  async function commit(base: number, s: State, work: Work[] = []) {
+    return rpc<boolean>('commit_vault', {
+      base,
+      doc: s,
+      projection: s.notes.map((n) => ({
+        id: n.id,
+        v: n.v,
+        content: searchText(n),
+        permitted: allowed(s, n),
+      })),
+      work,
+    })
+  }
+  async function mutate(fn: (s: State, work: Work[]) => State) {
+    for (let i = 0; i < 4; i++) {
+      const { rev, s } = await read(),
+        work: Work[] = []
+      const next = fn(s, work)
+      if (next === s && !work.length) return s
+      if (await commit(rev, next, work)) return next
+    }
+    throw Error('Conflict')
+  }
+  return { db, o, read, commit, mutate, rpc }
+}
+export type Store = ReturnType<typeof connection>
+export type Work = { key: string; kind: string; payload: unknown }
+export const tasks = ['organize', 'wiki', 'cards', 'index', 'ask', 'feedback'] as const
+export type Feature = (typeof tasks)[number]
+export const enabled = (s: State, f: Feature) =>
+  env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY && s.prefs.ai && s.prefs[f]
+export function job(s: State, f: Feature, notes: Note[], advanced = false, custom = ''): Work {
+  if (!enabled(s, f) || !notes.length || notes.some((n) => !allowed(s, n))) throw Error('AI disabled')
+  const payload = {
+    f,
+    ids: notes.map((n) => n.id),
+    versions: notes.map((n) => n.v),
+    epoch: s.epoch,
+    advanced,
+  }
+  return { kind: 'ai', key: hash(JSON.stringify(payload) + custom), payload }
+}
+export function automatic(s: State, n: Note, work: Work[], fresh: boolean) {
+  if (!allowed(s, n) || !n.body || (n.path && fresh)) return
+  if (fresh && enabled(s, 'organize') && !n.path) work.push(job(s, 'organize', [n]))
+  else {
+    if (enabled(s, 'index')) work.push(job(s, 'index', [n]))
+    if (
+      enabled(s, 'cards') &&
+      n.policy === 'Generate' &&
+      !s.cards.some((c) => !c.stale && c.generated && c.sources.some((x) => x.id === n.id))
+    )
+      work.push(job(s, 'cards', [n]))
+  }
+}
+export const change = (s: State, action: Op, key = uid(), author = 'You') =>
+  apply(s, { action, key }, Date.now(), author, zone)
+export async function enqueue(store: Store, work: Work) {
+  const { error } = await store.db
+    .from('jobs')
+    .upsert({ ...work, owner: store.o }, { onConflict: 'owner,key', ignoreDuplicates: true })
+  if (error) throw Error('Queue unavailable')
+}
+export async function files(store: Store, id: string) {
+  const { data, error } = await store.db.storage.from('attachments').download(store.o + '/' + id)
+  if (error) throw Error('File unavailable')
+  return data
+}

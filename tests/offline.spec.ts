@@ -1,0 +1,93 @@
+import { test, expect } from '@playwright/test'
+import { seed } from '../shared/seed'
+import { uid, dispatch, current, apply } from '../shared/core'
+test('production shell, offline edits, concurrent Telegram grade and ledger', async ({
+  page: p,
+  context,
+}) => {
+  p.setDefaultTimeout(4500)
+  let offline = false
+  const owner = uid()
+  let s = dispatch(seed(), { op: 'start', extra: false, id: uid() })
+  await p.addInitScript(
+    ({ owner }) => {
+      localStorage.setItem(
+        'sb-127-auth-token',
+        JSON.stringify({
+          access_token: 'fake',
+          refresh_token: 'fake',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id: owner, user_metadata: { full_name: 'Local Test' } },
+        }),
+      )
+      localStorage.setItem('trusted:' + owner, '1')
+    },
+    { owner },
+  )
+  let models = 0
+  await p.route('**/api/mneme', async (route) => {
+    if (offline) return route.abort('internetdisconnected')
+    const { action, data } = route.request().postDataJSON()
+    if (action === 'usage')
+      return route.fulfill({
+        json: {
+          server: false,
+          limits: { monthly: 10, daily: 1, attempts: 100 },
+          prices: [],
+          jobs: [],
+          routes: {},
+          rows: [
+            {
+              at: new Date().toISOString(),
+              status: 'settled',
+              feature: 'ask',
+              spent: 6500000,
+              held: 0,
+              input: 4000,
+              cached: 0,
+              output: 500,
+              attempt: 0,
+              version: 'Terra',
+            },
+          ],
+        },
+      })
+    if (action !== 'sync') models++
+    try {
+      if (data) s = apply(s, data)
+      return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+    } catch {
+      return route.fulfill({ status: 409, json: { error: 'Conflict' } })
+    }
+  })
+  await p.goto('http://127.0.0.1:5175/')
+  await expect(p.getByText('Resume review')).toBeVisible()
+  await p.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await p.goto('http://127.0.0.1:5175/settings')
+  await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
+  expect(models).toBe(0)
+  await p.goto('http://127.0.0.1:5175/review')
+  await expect(p.getByText('Show answer')).toBeVisible()
+  offline = true
+  await context.setOffline(true)
+  await p.reload()
+  await p.getByText('Show answer').click()
+  await p.getByRole('button', { name: /Good/ }).click()
+  await expect(p.getByText('Card 2 of 5')).toBeVisible()
+  s = dispatch(s, { op: 'grade', session: s.session!.id, id: current(s)!.id, v: 1, rating: 2 })
+  await p.getByLabel('Close').click()
+  await p.getByLabel('Capture a thought').fill('airplane 成交量')
+  await p.getByLabel('Send').click()
+  await expect(p.getByText('airplane 成交量')).toBeVisible()
+  await p.reload()
+  await expect(p.getByText('airplane 成交量')).toBeVisible()
+  offline = false
+  await context.setOffline(false)
+  await expect.poll(() => s.notes[0].body).toEqual('airplane 成交量')
+  expect(s.events).toHaveLength(1)
+  await expect(p.getByRole('status')).toContainText('Conflict')
+})

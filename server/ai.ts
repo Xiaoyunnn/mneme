@@ -1,0 +1,422 @@
+import { z } from 'zod'
+import {
+  allowed,
+  uid,
+  normalize,
+  kinds,
+  balance,
+  related,
+  active,
+  eligible,
+  note,
+  type Note,
+  type State,
+  type Card,
+} from '../shared/core'
+import { change, hash, env, enabled, automatic, job, type Store, type Feature, type Work } from './db'
+import { routes, route, meter, vector, type Run } from './meter'
+export const chunks = (n: Note) =>
+  [n.title, ...n.aliases, ...n.tags, n.body]
+    .join('\n')
+    .split(/\n\n+/)
+    .flatMap((s) => s.match(/[\s\S]{1,1400}/gu) || [])
+type Hit = { id: string; text: string }
+export const topK = Math.max(1, Math.min(5, Number(env.AI_SEARCH_TOP_K || 5)))
+export function passages(hits: Hit[]) {
+  let left = Math.min(6000, Number(env.AI_MAX_CONTEXT_TOKENS || 6000))
+  const out: Hit[] = []
+  for (const h of hits) {
+    if (out.some((x) => normalize(x.text).includes(normalize(h.text))) || !h.text.trim()) continue
+    const text = Buffer.from(h.text).subarray(0, left).toString().replace(/�$/, '')
+    left -= Buffer.byteLength(text)
+    if (text) out.push({ id: h.id, text })
+    if (left <= 0 || out.length >= topK) break
+  }
+  return out
+}
+export async function search(
+  store: Store,
+  s: State,
+  run: Run,
+  q: string,
+  restricted: boolean,
+  semantic = true,
+) {
+  let vec: number[] | null = null
+  if (semantic && enabled(s, 'index'))
+    try {
+      vec = await run('index', q, vector, routes.embed, true)
+    } catch {
+      /* lexical fallback */
+    }
+  const rows = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
+    q,
+    vec: vec ? JSON.stringify(vec) : null,
+    which: routes.embed,
+    permitted_only: restricted,
+  })
+  return rows.flatMap((row) => {
+    const n = note(s, row.id)
+    if (!n || !active(n) || (restricted && !allowed(s, n))) return []
+    const parts = chunks(n),
+      literal = parts.find((x) => normalize(x).includes(normalize(q)))
+    return [{ id: n.id, text: literal || parts[row.part] || parts[0] || '', score: row.score }]
+  })
+}
+const response = z.object({ answer: z.string(), citations: z.number().array(), supported: z.boolean() })
+export async function ask(
+  store: Store,
+  q: string,
+  advanced = false,
+  id?: string,
+  telegram = false,
+  allowAI = true,
+  adapter?: Run,
+) {
+  const { s, rev } = await store.read(),
+    run = adapter || meter(store, s, rev)
+  const ai = allowAI && enabled(s, 'ask') && (!id || allowed(s, note(s, id)))
+  const found = await search(store, s, run, q, telegram || ai, ai)
+  const n = id ? note(s, id) : undefined
+  if (n && (allowed(s, n) || (!telegram && !ai && active(n))))
+    found.unshift({ id: n.id, text: n.body.slice(0, 1800), score: 3 })
+  const hits = passages(found)
+  let answer = hits.length
+    ? 'Matching passages · no generated claims'
+    : 'Insufficient evidence. Save an open question?'
+  if (ai && hits.length)
+    try {
+      const out = await run(
+        'ask',
+        {
+          task: 'Answer with [1] based citations. Identify conflicting evidence and gaps. Mark unsupported if insufficient.',
+          q,
+          hits,
+        },
+        response,
+        route('ask', undefined, false, advanced),
+      )
+      answer =
+        out.supported &&
+        out.citations.length &&
+        out.citations.every((i) => Number.isInteger(i) && i > 0 && i <= hits.length)
+          ? out.answer
+          : 'Insufficient evidence. Save an open question?'
+    } catch {
+      answer += ' · AI unavailable, check usage or retry without Advanced'
+    }
+  if ((await store.read()).rev !== rev) throw Error('Refresh sources')
+  return { answer, hits }
+}
+export async function evaluate(s: State, c: Card, text: string, run: Run) {
+  if (!eligible(s, c) || !enabled(s, 'feedback')) throw Error('Feedback disabled')
+  const out = await run(
+    'feedback',
+    {
+      task: 'Compare recall to evidence. Briefly explain correct points, omissions, misconceptions and reasoning gaps. Allow paraphrases. Cite [1] etc. Never assign a grade.',
+      question: c.question,
+      expected: c.answer,
+      sources: c.sources,
+      text,
+    },
+    response,
+  )
+  return out.supported && out.citations.length && out.citations.every((i) => c.sources[i - 1])
+    ? out.answer
+    : 'Insufficient evidence.'
+}
+const organized = z.object({
+  title: z.string(),
+  type: z.enum(kinds),
+  folder: z.string(),
+  tags: z.string().array(),
+  markdown: z.string(),
+  summary: z.string(),
+  questions: z.string().array(),
+  review: z.boolean(),
+  related: z.string().array(),
+  candidate: z.string(),
+  reason: z.string(),
+})
+const wiki = z.object({
+  relationship: z.enum(['duplicate', 'complementary', 'conflicting', 'ambiguous', 'unrelated']),
+  certain: z.boolean(),
+  addition: z.string(),
+  quotes: z.string().array(),
+})
+const question = z.object({
+  question: z.string(),
+  answer: z.string(),
+  quotes: z.string().array(),
+  supported: z.boolean(),
+  requiresAll: z.boolean(),
+})
+function similar(a: string, b: string) {
+  const pairs = (x: string) =>
+    new Set(
+      normalize(x)
+        .match(/(?=(..))/gu)
+        ?.map((_, i) => normalize(x).slice(i, i + 2)),
+    )
+  const x = pairs(a),
+    y = pairs(b)
+  return (
+    normalize(a) === normalize(b) ||
+    (2 * [...x].filter((k) => y.has(k)).length) / (x.size + y.size) > 0.82
+  )
+}
+export async function generate(s: State, notes: Note[], advanced: boolean, run: Run) {
+  if (!enabled(s, 'cards') || notes.some((n) => !allowed(s, n) || n.policy === 'Never'))
+    throw Error('Restricted')
+  const cross = notes.length > 1
+  const type = advanced
+    ? 'Transfer'
+    : balance(s.generated, cross ? ['Application', 'Transfer'] : undefined)
+  const out = await run(
+    'cards',
+    {
+      task:
+        'Create one grounded ' +
+        type +
+        ' question. ' +
+        (cross ? 'Require every source for the solution. ' : '') +
+        'Provide a verbatim supporting quote per source in order. Recognition requires choices. No invented causes.',
+      language: s.prefs.language || 'source',
+      notes: notes.map((x) => x.body),
+    },
+    question,
+    route('cards', type, cross, advanced),
+  )
+  if (
+    !out.supported ||
+    !out.answer.trim() ||
+    [...out.answer.matchAll(/\d+(?:[.,]\d+)*/g)].some(
+      (x) => !out.quotes.some((q) => q.includes(x[0])),
+    ) ||
+    (cross && !out.requiresAll) ||
+    notes.length !== out.quotes.length ||
+    notes.some((n, i) => !out.quotes[i]?.trim() || !n.body.includes(out.quotes[i])) ||
+    s.cards.some((c) => similar(c.question, out.question))
+  )
+    throw Error('Unsupported or duplicate question')
+  return change(
+    s,
+    {
+      op: 'card',
+      id: uid(),
+      v: 0,
+      data: {
+        type,
+        question: out.question,
+        answer: out.answer,
+        sources: notes.map((n, i) => ({ id: n.id, v: n.v, quote: out.quotes[i] })),
+      },
+    },
+    uid(),
+    'AI',
+  )
+}
+export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
+  if (!allowed(s, n) || !enabled(s, 'organize')) throw Error('Restricted')
+  const candidates = passages(hits.filter((x) => x.id !== n.id && allowed(s, note(s, x.id))))
+  const out = await run(
+    'organize',
+    {
+      task: 'Organize this capture as Markdown. Reuse labels. Preserve facts verbatim. Suggest related IDs and strongest duplicate or complementary candidate ID, empty string if none.',
+      body: n.body,
+      candidates,
+      labels: s.notes
+        .filter((x) => allowed(s, x))
+        .slice(0, 30)
+        .map((x) => [x.folder, x.tags]),
+    },
+    organized,
+  )
+  if (
+    !out.markdown.trim() ||
+    !out.title.trim() ||
+    [...n.body.matchAll(/\d+(?:[.,]\d+)*|```[\s\S]*?```/g)].some((m) => !out.markdown.includes(m[0]))
+  )
+    throw Error('Source preservation failed')
+  const body = [out.summary, out.markdown, ...out.questions.map((q) => '> ' + q)]
+    .filter(Boolean)
+    .join('\n\n')
+  const next = change(
+    s,
+    {
+      op: 'save',
+      id: n.id,
+      v: n.v,
+      data: {
+        ...n,
+        title: out.title,
+        folder: out.folder,
+        type: out.type,
+        tags: out.tags,
+        body,
+        policy: out.review && out.type === 'Knowledge' && s.prefs.cards ? 'Generate' : n.policy,
+      },
+    },
+    uid(),
+    'AI',
+  )
+  const m = note(next, n.id)!
+  if (!allowed(next, m)) return next
+  for (const h of candidates) {
+    const target = note(next, h.id)!
+    if (h.id === out.candidate && enabled(s, 'wiki')) work.push(job(next, 'wiki', [target, m]))
+    else if (out.related.includes(h.id) || h.id === out.candidate)
+      next.suggestions.push({
+        a: target.id,
+        av: target.v,
+        b: m.id,
+        bv: m.v,
+        quotes: [h.text, m.body],
+        proposal: m.body,
+        reason: out.reason,
+      })
+  }
+  automatic(next, m, work, false)
+  return next
+}
+export async function consolidate(s: State, a: Note, b: Note, run: Run) {
+  if (!allowed(s, a) || !allowed(s, b) || !enabled(s, 'wiki')) throw Error('Restricted')
+  const out = await run(
+    'wiki',
+    {
+      task: 'Compare evidence. Propose append-only Markdown, distinguish hypotheses, conflicts, unresolved questions and confirmed findings. Return one exact supporting quote from each source.',
+      article: a.body,
+      source: b.body,
+    },
+    wiki,
+  )
+  if (out.relationship === 'unrelated') return s
+  if (![a, b].every((n, i) => out.quotes[i] && n.body.includes(out.quotes[i])))
+    throw Error('Missing evidence')
+  if (
+    out.certain &&
+    out.relationship === 'complementary' &&
+    out.addition &&
+    b.type !== 'Open question'
+  ) {
+    return change(
+      s,
+      {
+        op: 'relate',
+        action: 'merge',
+        id: a.id,
+        v: a.v,
+        target: b.id,
+        tv: b.v,
+        proposal: out.addition + '\n\nSource: [[' + b.title + ']]',
+      },
+      uid(),
+      'AI',
+    )
+  }
+  return {
+    ...s,
+    suggestions: [
+      ...s.suggestions,
+      {
+        a: a.id,
+        b: b.id,
+        av: a.v,
+        bv: b.v,
+        reason: out.relationship,
+        quotes: out.quotes,
+        proposal: out.addition || b.body,
+      },
+    ],
+  }
+}
+export async function indexNote(store: Store, n: Note, run: Run) {
+  const model = routes.embed,
+    owner = store.o
+  const parts = chunks(n)
+  let primary = ''
+  for (const [part, text] of parts.entries()) {
+    const digest = hash(text)
+    const { data } = await store.db
+      .from('chunks')
+      .select('embedding')
+      .eq('owner', owner)
+      .eq('hash', digest)
+      .eq('model', model)
+      .limit(1)
+    const embedding =
+      data?.[0]?.embedding || JSON.stringify(await run('index', text, vector, model, true))
+    if (!part) primary = embedding
+    const { error } = await store.db.rpc('save_chunk', {
+      o: owner,
+      doc: n.id,
+      version: n.v,
+      idx: part,
+      which: model,
+      digest,
+      vec: embedding,
+    })
+    if (error) throw Error('Stale chunk')
+  }
+  return primary
+}
+export type AIJob = { ids: string[]; versions: number[]; epoch: number; f: Feature; advanced: boolean }
+export async function processAI(store: Store, p: AIJob) {
+  const { s, rev } = await store.read()
+  const notes = p.ids.map((id) => note(s, id)!)
+  if (
+    s.epoch !== p.epoch ||
+    !enabled(s, p.f) ||
+    notes.some((n, i) => !allowed(s, n) || n.v !== p.versions[i])
+  )
+    return
+  const run = meter(store, s, rev),
+    work: Work[] = [],
+    n = notes[0]
+  if (p.f === 'index') {
+    const vec = await indexNote(store, n, run)
+    if (!vec) return
+    const hits = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
+      q: n.body.slice(0, 500),
+      vec,
+      which: routes.embed,
+      permitted_only: true,
+    })
+    for (const h of hits) {
+      const m = note(s, h.id)
+      if (
+        !allowed(s, m) ||
+        m.id === n.id ||
+        h.score < 0.72 ||
+        s.dismissed.includes([m.id, n.id].sort().join()) ||
+        s.suggestions.some((x) => [x.a, x.b].includes(m.id) && [x.a, x.b].includes(n.id))
+      )
+        continue
+      s.suggestions.push({
+        a: m.id,
+        b: n.id,
+        av: m.v,
+        bv: n.v,
+        reason: 'Similar passage · compare for overlap or disagreement',
+        quotes: [chunks(m)[h.part] || m.body, chunks(n)[0]],
+        proposal: n.body,
+      })
+      if (!(await store.commit(rev, s))) throw Error('Version changed')
+      break
+    }
+    return
+  }
+  if (p.f === 'cards' && notes.length === 1 && !p.advanced && n.policy === 'Generate') {
+    const other = related(s, n).find((x) => allowed(s, x) && x.policy === 'Generate')
+    if (other) notes.push(other)
+  }
+  const next =
+    p.f === 'cards'
+      ? await generate(s, notes, p.advanced, run)
+      : p.f === 'wiki'
+        ? await consolidate(s, n, notes[1], run)
+        : await organize(s, n, await search(store, s, run, n.body.slice(0, 500), true), work, run)
+  if (p.f === 'wiki' && next !== s && note(next, n.id)?.v !== n.v)
+    automatic(next, note(next, n.id)!, work, false)
+  if (!enabled(next, p.f) || !(await store.commit(rev, next, work))) throw Error('Version changed')
+}

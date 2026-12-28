@@ -1,0 +1,181 @@
+import pg from 'pg'
+import { readFileSync, readdirSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { receive, daily } from '../server/telegram'
+import type { Work } from '../server/db'
+import { seed } from '../shared/seed'
+import { uid, allowed, searchText, dispatch, current, schema } from '../shared/core'
+// Always create a fresh ephemeral database on the loopback test port.
+const connect = async (database: string) => {
+  const c = new pg.Client({
+    host: '127.0.0.1',
+    port: 55439,
+    user: 'postgres',
+    password: 'mneme-local-only',
+    database,
+  })
+  await c.connect()
+  return c
+}
+const db = 'mneme_' + uid().replaceAll('-', '')
+const root = await connect('postgres')
+await root.query('create database ' + db)
+const a = await connect(db),
+  b = await connect(db)
+try {
+  for (const name of ['anon', 'authenticated', 'service_role'])
+    if (!(await a.query('select 1 from pg_roles where rolname=$1', [name])).rowCount)
+      await a.query('create role ' + name)
+  await a.query(`create schema extensions;create schema auth;create schema storage;
+create table auth.users(id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit int,allowed_mime_types text[]);
+create table storage.objects(bucket_id text,name text);
+alter table storage.objects enable row level security;
+grant usage on schema auth,storage,extensions to anon,authenticated;
+grant select,insert on storage.objects to authenticated;`)
+  for (const file of readdirSync('supabase/migrations').sort())
+    await a.query(readFileSync('supabase/migrations/' + file, 'utf8'))
+  const o = uid(),
+    other = uid(),
+    s = seed()
+  s.prefs.ai = s.prefs.ask = s.prefs.index = true
+  s.prefs.daily = 10
+  await a.query('insert into auth.users values($1),($2)', [o, other])
+  await a.query('insert into vault(owner) values($1)', [o])
+  const projection = s.notes.map((n) => ({
+    id: n.id,
+    v: n.v,
+    content: searchText(n),
+    permitted: allowed(s, n),
+  }))
+  const commit = () =>
+    a.query("select commit_vault($1,0,$2,$3,'[]') ok", [o, s, JSON.stringify(projection)])
+  assert((await commit()).rows[0].ok)
+  assert(!(await commit()).rows[0].ok)
+  const vec = JSON.stringify([1, ...Array(1535).fill(0)])
+  await a.query("select save_chunk($1,$2,1,0,'embed','h',$3)", [o, s.notes[0].id, vec])
+  for (const [q, v] of [
+    ['游泳', null],
+    ['different wording', vec],
+    ['time & sales', null],
+  ])
+    assert((await a.query("select * from find_notes($1,$2,$3,'embed',true)", [o, q, v])).rowCount)
+  await a.query("insert into storage.objects values('attachments',$1)", [o + '/image'])
+  await a.query('set role anon')
+  await assert.rejects(a.query('select * from vault'))
+  await a.query('set role authenticated')
+  for (const id of [other, o]) {
+    await a.query("select set_config('request.jwt.claim.sub',$1,false)", [id])
+    for (const table of ['vault', 'storage.objects'])
+      assert.equal((await a.query('select * from ' + table)).rowCount, id === o ? 1 : 0)
+    await assert.rejects(a.query('delete from vault'))
+    await assert.rejects(a.query("select find_notes($1,'x',null,'x',false)", [o]))
+    await assert.rejects(a.query('select claim($1)', [o]))
+  }
+  await a.query('reset role;update prices set verified=true')
+  const reserve = async (client: pg.Client, k: string, amount: number, daily = 1e10, attempts = 100) =>
+    (
+      await client.query("select reserve($1,$2,'ask','terra1',0,$3,10000000000,$4,$5,1) status", [
+        o,
+        k,
+        amount,
+        daily,
+        attempts,
+      ])
+    ).rows[0].status
+  await a.query(
+    "insert into ledger(owner,key,feature,version,attempt,held,spent,status) values($1,'past','ask','terra1',0,0,9950000000,'settled')",
+    [o],
+  )
+  const race = await Promise.all([reserve(a, 'a', 4e7), reserve(b, 'b', 4e7)])
+  assert.deepEqual(race.sort(), ['block monthly', 'pending'])
+  assert.equal(await reserve(a, 'exact', 1e7), 'pending')
+  assert.equal(await reserve(a, 'over', 1), 'block monthly')
+  assert.equal(await reserve(a, 'exact', 1e7), 'duplicate')
+  const settle = async () =>
+    (await b.query("select settle($1,'exact',4000,0,500,0,false) ok", [o])).rows[0].ok
+  assert(await settle())
+  assert(!(await settle()))
+  assert.equal((await a.query("select spent from ledger where key='exact'")).rows[0].spent, '6500000')
+  assert.equal(await reserve(a, 'daily', 1, 1), 'block daily')
+  assert.equal(await reserve(a, 'attempt', 1, 1e10, 2), 'block attempts')
+  await a.query(
+    "update ledger set at=date_trunc('month',now() at time zone 'Asia/Singapore') at time zone 'Asia/Singapore'-interval '1 second'",
+  )
+  assert.equal(await reserve(a, 'new', 1), 'pending')
+  await a.query(
+    "select settle(owner,key,4000,0,500,0,false) from ledger where status='pending' and key<>'new'",
+  )
+  assert.equal(await reserve(a, 'remaining', 1, 2), 'pending')
+  s.prefs.telegram = s.prefs.delivery = true
+  const update = {
+    message: { text: '日线成交量', date: 1700000000 },
+    update_id: 33,
+  } as unknown as Parameters<typeof receive>[1]
+  const work: Work[] = []
+  const first = receive(s, update, work, 'fixture')
+  const save = async (state: typeof s, base: number, work: Work[]) => {
+    const docs = state.notes.map((n) => ({
+      id: n.id,
+      v: n.v,
+      content: searchText(n),
+      permitted: allowed(state, n),
+    }))
+    return (
+      await a.query('select commit_vault($1,$2,$3,$4,$5) ok', [
+        o,
+        base,
+        state,
+        JSON.stringify(docs),
+        JSON.stringify(work),
+      ])
+    ).rows[0].ok
+  }
+  assert(await save(first, 1, work))
+  assert(await save(receive(first, update, work, 'fixture'), 2, work))
+  const read = async () => schema.parse((await a.query('select body from vault')).rows[0].body)
+  assert.equal((await read()).captures.length, 16)
+  const session = dispatch(first, { op: 'start', id: uid(), extra: false })
+  const tasks = daily(session, Date.parse('2026-12-28T00:00Z'))
+  assert(await save(session, 2, tasks))
+  const graded = dispatch(session, {
+    op: 'grade',
+    id: current(session)!.id,
+    v: 1,
+    rating: 3,
+    session: session.session!.id,
+  })
+  assert(await save(graded, 3, tasks))
+  assert.equal((await a.query('select * from jobs')).rowCount, 2)
+  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 1)
+  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 1)
+  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 0)
+  await a.query("update jobs set lease=now()-interval '2 minutes'")
+  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 1)
+  const backup = await read()
+  const hidden = dispatch(backup, {
+    op: 'save',
+    id: backup.notes[1].id,
+    v: 1,
+    data: { ...backup.notes[1], allow: false },
+  })
+  assert(await save(hidden, 4, []))
+  assert.equal((await a.query('select * from chunks')).rowCount, 0)
+  const initial = await a.query('select count(*) from ledger')
+  await a.query('truncate schedule_cards,documents,chunks,changes; update vault set body=null,rev=0')
+  assert(await save(backup, 0, []))
+  assert.deepEqual(await read(), backup)
+  assert.equal((await a.query('select count(*) from ledger')).rows[0].count, initial.rows[0].count)
+  console.log(
+    'Telegram replay, shared daily review, lease recovery, privacy purge and clean vault restore passed',
+  )
+  console.log(
+    'Clean migrations, CAS, RLS, storage policies, hybrid search, two-client budget race, caps, rollover and late settlement passed',
+  )
+} finally {
+  await a.end()
+  await b.end()
+  await root.query('drop database ' + db)
+  await root.end()
+}

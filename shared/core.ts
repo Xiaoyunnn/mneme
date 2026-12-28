@@ -1,0 +1,548 @@
+import { z } from 'zod'
+import { createEmptyCard, fsrs } from 'ts-fsrs'
+
+export const kinds = [
+  'Knowledge',
+  'Experience',
+  'Reference',
+  'Idea',
+  'Open question',
+  'Reflection',
+  'Decision',
+] as const
+export const types = ['Recognition', 'Recall', 'Understanding', 'Application', 'Transfer'] as const
+export type Kind = (typeof types)[number]
+export const weights = [2, 5, 5, 5, 3]
+export const uid = (): string => crypto.randomUUID()
+export const day = (now = Date.now(), timeZone = 'Asia/Singapore') =>
+  new Date(now).toLocaleDateString('sv-SE', { timeZone })
+export const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+const str = z.string(),
+  id = z.uuid(),
+  num = z.number().int(),
+  flag = z.boolean(),
+  labels = str.max(300).array().max(200)
+export const fileSchema = z.object({
+  id,
+  name: str.max(600),
+  mime: z.enum(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']),
+  size: num.min(1).max(4000000),
+})
+export type Asset = z.infer<typeof fileSchema>
+export const draftSchema = z.object({
+  title: str.max(500),
+  body: str.max(200000),
+  folder: str.max(300),
+  type: z.enum(kinds),
+  tags: labels,
+  aliases: labels,
+  allow: flag,
+  policy: z.enum(['Selective', 'Generate', 'Never']),
+  files: fileSchema.array(),
+  path: str.max(600),
+})
+export type Draft = z.infer<typeof draftSchema>
+export function draft(body = '', folder = 'Inbox'): Draft {
+  return {
+    title: body.split('\n')[0].replace(/^#+ */, '').slice(0, 65),
+    body,
+    folder,
+    type: 'Knowledge',
+    tags: [...body.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((x) => x[1]),
+    aliases: [],
+    allow: !/#private\b/i.test(body),
+    policy: 'Selective',
+    files: [],
+    path: '',
+  }
+}
+const version = draftSchema.extend({ v: num, at: num, author: str, captures: id.array() })
+const noteSchema = version.extend({
+  id,
+  created: num,
+  history: version.array(),
+  status: z.enum(['active', 'archived', 'trash']),
+  pin: flag,
+  links: id.array(),
+  merged: id.optional(),
+})
+export type Note = z.infer<typeof noteSchema>
+const source = z.object({ id, v: num, quote: str.min(1) })
+export const cardInput = z.object({
+  question: str.trim().min(1).max(3000),
+  answer: str.trim().min(1).max(10000),
+  type: z.enum(types),
+  sources: source.array().min(1).max(10),
+})
+const memory = z.object({
+  due: str,
+  stability: z.number(),
+  difficulty: z.number(),
+  scheduled_days: num,
+  reps: num,
+  lapses: num,
+  learning_steps: num,
+  state: num,
+  last_review: str.optional(),
+  elapsed_days: num.optional(),
+})
+const cardSchema = cardInput.extend({
+  id,
+  v: num,
+  generated: flag,
+  suspended: flag,
+  stale: flag,
+  memory: memory.optional(),
+})
+export type Card = z.infer<typeof cardSchema>
+export const settings = z.object({
+  folders: labels,
+  blocked: labels,
+  ai: flag,
+  organize: flag,
+  index: flag,
+  ask: flag,
+  cards: flag,
+  feedback: flag,
+  wiki: flag,
+  delivery: flag,
+  telegram: flag,
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  limit: num.min(1).max(50),
+  monthly: z.number().min(0).max(10),
+  daily: z.number().min(0).max(10),
+  attempts: num.min(1).max(100),
+  language: str.max(40),
+})
+export type Settings = z.infer<typeof settings>
+const capture = z.object({
+  id,
+  raw: str,
+  source: str,
+  at: num,
+  language: str,
+  files: fileSchema.array(),
+})
+const session = z.object({ id, date: str, queue: id.array(), pos: num, extra: flag })
+const suggestion = z.object({
+  a: id,
+  b: id,
+  av: num,
+  bv: num,
+  reason: str,
+  proposal: str,
+  quotes: str.array(),
+})
+export const schema = z.object({
+  notes: noteSchema.array(),
+  captures: capture.array(),
+  cards: cardSchema.array(),
+  session: session.optional(),
+  events: z.object({ id, session: id, card: id, at: num, rating: num, revision: num, log: str }).array(),
+  generated: z.enum(types).array(),
+  shown: z.enum(types).array(),
+  prefs: settings,
+  dismissed: str.array(),
+  suggestions: suggestion.array(),
+  seen: id.array(),
+  last: str,
+  epoch: num,
+  prompt: z.object({ session: id, card: id, message: num }).optional(),
+})
+export type State = z.infer<typeof schema>
+export function empty(): State {
+  return {
+    notes: [],
+    captures: [],
+    cards: [],
+    events: [],
+    shown: [],
+    generated: [],
+    prefs: {
+      folders: [],
+      blocked: [],
+      ai: false,
+      organize: false,
+      index: false,
+      ask: false,
+      cards: false,
+      feedback: false,
+      wiki: false,
+      delivery: false,
+      telegram: false,
+      time: '08:00',
+      limit: 5,
+      monthly: 10,
+      daily: 1,
+      attempts: 100,
+      language: '',
+    },
+    dismissed: [],
+    suggestions: [],
+    seen: [],
+    last: '',
+    epoch: 0,
+  }
+}
+export const operation = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('save'),
+    id,
+    v: num,
+    data: draftSchema,
+    source: str.max(700).optional(),
+    raw: str.optional(),
+    created: num.optional(),
+    capture: id.optional(),
+  }),
+  z.object({ op: z.literal('status'), id, v: num, status: noteSchema.shape.status }),
+  z.object({ op: z.literal('delete'), id, v: num }),
+  z.object({ op: z.literal('pin'), id, value: flag }),
+  z.object({
+    op: z.literal('relate'),
+    id,
+    v: num,
+    target: id,
+    tv: num,
+    action: z.enum(['merge', 'link', 'dismiss', 'separate']),
+    proposal: str.optional(),
+  }),
+  z.object({ op: z.literal('card'), id, v: num, data: cardInput }),
+  z.object({ op: z.literal('suspend'), id, v: num, value: flag }),
+  z.object({ op: z.literal('start'), id, extra: flag }),
+  z.object({ op: z.literal('grade'), id, v: num, session: id, rating: num.min(0).max(4) }),
+  z.object({ op: z.literal('prefs'), data: settings }),
+  z.object({ op: z.literal('random'), id }),
+])
+export type Op = z.infer<typeof operation>
+export const envelope = z.object({ key: id, action: operation })
+export type Envelope = z.infer<typeof envelope>
+export const note = (s: State, id: string) => s.notes.find((n) => n.id === id)
+export const active = (n: Note) => n.status === 'active'
+const shareable = (s: State, n: Note) =>
+  n.allow &&
+  !s.prefs.blocked.some((f) => n.folder === f || n.folder.startsWith(f + '/')) &&
+  !/#private\b/i.test(n.body) &&
+  !n.tags.some((t) => t.toLowerCase() === 'private')
+export const allowed = (s: State, n?: Note): n is Note =>
+  !!n &&
+  active(n) &&
+  shareable(s, n) &&
+  n.captures.every((id) => {
+    if (n.id === id) return true
+    const source = note(s, id)
+    if (!source)
+      return s.captures.some((x) => x.id === id && x.source === 'Obsidian' && !/#private\b/i.test(x.raw))
+    return (
+      shareable(s, source) &&
+      (active(source) || (source.merged === n.id && source.status === 'archived'))
+    )
+  })
+export const older = (s: State, now = Date.now()) =>
+  s.notes.filter((n) => allowed(s, n) && now - n.created >= 86400000)
+export function randomNote(s: State, now = Date.now(), last = s.last) {
+  const pool = older(s, now),
+    choices = pool.length > 1 ? pool.filter((n) => n.id !== last) : pool
+  return choices[Math.floor(Math.random() * choices.length)]
+}
+export const searchText = (n: Draft) => [n.title, ...n.aliases, ...n.tags, n.body].join('\n')
+export const matches = (n: Draft, q: string) => normalize(searchText(n)).includes(normalize(q))
+export function resolve(s: State, name: string) {
+  const key = normalize(name.split(/[|#]/)[0].replace(/\.md$/i, ''))
+  const candidates = s.notes.filter((n) =>
+    [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some((t) => t && normalize(t) === key),
+  )
+  let n = candidates.length === 1 ? candidates[0] : undefined
+  for (let i = 0; n?.merged && i < s.notes.length; i++) n = note(s, n.merged)
+  return n
+}
+export function related(s: State, n: Note) {
+  return s.notes.filter(
+    (m) => active(m) && m !== n && (n.links.includes(m.id) || m.links.includes(n.id)),
+  )
+}
+export function balance(history: Kind[], choices: readonly Kind[] = types) {
+  const block = history.slice(history.length - (history.length % 20))
+  function deficit(t: Kind) {
+    return weights[types.indexOf(t)] * (block.length + 1) - 20 * block.filter((k) => k === t).length
+  }
+  return types
+    .filter((t) => choices.includes(t))
+    .sort(
+      (a, b) => deficit(b) - deficit(a) || Number(b === 'Understanding') - Number(a === 'Understanding'),
+    )[0]
+}
+export function eligible(s: State, c: Card) {
+  return (
+    !c.suspended &&
+    !c.stale &&
+    c.sources.every((x) => {
+      const n = note(s, x.id)
+      return allowed(s, n) && n.policy !== 'Never' && n.v === x.v && n.body.includes(x.quote)
+    })
+  )
+}
+export function select(s: State, now = Date.now(), extra = false) {
+  const pool = s.cards.filter(
+    (c) => eligible(s, c) && (extra || !c.memory || Date.parse(c.memory.due) <= now),
+  )
+  const hist = [...s.shown],
+    ids: string[] = []
+  while (pool.length && ids.length < s.prefs.limit) {
+    const urgency = (c: Card) => (c.memory ? Date.parse(c.memory.due) : Infinity)
+    pool.sort((a, b) => urgency(a) - urgency(b))
+    const type = balance(
+      hist,
+      pool.filter((c) => urgency(c) === urgency(pool[0])).map((c) => c.type),
+    )
+    ids.push(
+      pool.splice(
+        pool.findIndex((c) => c.type === type),
+        1,
+      )[0].id,
+    )
+    hist.push(type)
+  }
+  return ids
+}
+export const current = (s: State) =>
+  s.cards.find((c) => c.id === s.session?.queue[s.session.pos] && eligible(s, c))
+export function pending(s: State, now = Date.now(), tz?: string) {
+  const r = s.session
+  return r?.date === day(now, tz)
+    ? r.queue.slice(r.pos).filter((id) => s.cards.some((c) => c.id === id && eligible(s, c)))
+    : select(s, now)
+}
+export const grades = ['Again', 'Hard', 'Good', 'Easy']
+const scheduler = fsrs({ enable_fuzz: false })
+export function previews(c: Card, now = Date.now()) {
+  const data = c.memory
+    ? {
+        ...c.memory,
+        state: c.memory.state as 0 | 1 | 2 | 3,
+        due: new Date(c.memory.due),
+        last_review: c.memory.last_review ? new Date(c.memory.last_review) : undefined,
+      }
+    : createEmptyCard(new Date(now))
+  return ([1, 2, 3, 4] as const).map((i) => {
+    const next = scheduler.next(data, new Date(now), i)
+    const mins = Math.max(1, Math.round((next.card.due.getTime() - now) / 60000))
+    return {
+      ...next,
+      label:
+        mins < 60
+          ? mins + ' min'
+          : mins < 1440
+            ? Math.round(mins / 60) + ' hr'
+            : Math.round(mins / 1440) + ' day' + (mins >= 2880 ? 's' : ''),
+    }
+  })
+}
+function check(value: unknown, msg = 'Conflict – refresh and compare both versions'): asserts value {
+  if (!value) throw Error(msg)
+}
+function revise(n: Note, data: Draft, author: string, now: number, refs = n.captures) {
+  n.history.push(version.parse(n))
+  const aliases = [...data.aliases]
+  if (n.title && n.title !== data.title && !aliases.includes(n.title)) aliases.push(n.title)
+  Object.assign(n, draftSchema.parse(data), { author, at: now, v: n.v + 1, captures: refs, aliases })
+}
+export function apply(
+  state: State,
+  env: Envelope,
+  now = Date.now(),
+  author = 'You',
+  tz?: string,
+): State {
+  const { action: a, key } = envelope.parse(env)
+  if (state.seen.includes(key)) return state
+  const s = structuredClone(state),
+    n = 'id' in a ? note(s, a.id) : undefined,
+    c = s.cards.find((x) => 'id' in a && x.id === a.id)
+  s.seen.push(key)
+  const old = s.session?.queue[s.session.pos]
+  switch (a.op) {
+    case 'save': {
+      check((n?.v ?? 0) === a.v)
+      if (n) {
+        if (a.source === 'Obsidian') {
+          const source = uid()
+          s.captures.push({
+            raw: a.data.body,
+            at: a.created ?? now,
+            source: a.source,
+            id: source,
+            language: /\p{Script=Han}/u.test(a.data.body) ? 'zh' : 'en',
+            files: a.data.files,
+          })
+          revise(n, a.data, author, now, [...n.captures, source])
+        } else revise(n, a.data, author, now)
+      } else {
+        const raw = a.raw ?? a.data.body,
+          at = a.created ?? now
+        s.captures.push({
+          raw,
+          at,
+          source: a.source || 'Web',
+          id: a.id,
+          language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
+          files: a.data.files,
+        })
+        s.notes.unshift({
+          ...a.data,
+          id: a.id,
+          v: 1,
+          created: at,
+          at,
+          history: [],
+          author,
+          captures: [a.id],
+          status: 'active',
+          pin: false,
+          links: [],
+        })
+      }
+      break
+    }
+    case 'pin':
+      check(n)
+      n.pin = a.value
+      break
+    case 'random':
+      s.last = a.id
+      break
+    case 'status':
+      check(n && n.v === a.v)
+      revise(n, n, author, now)
+      n.status = a.status
+      if (a.status === 'active') delete n.merged
+      break
+    case 'delete':
+      check(n && n.v === a.v && n.status === 'trash')
+      s.notes = s.notes.filter((m) => m !== n)
+      s.captures = s.captures.filter((x) => s.notes.some((m) => m.captures.includes(x.id)))
+      s.cards = s.cards.filter((x) => !x.sources.some((y) => y.id === a.id))
+      for (const m of s.notes) m.links = m.links.filter((k) => k !== a.id)
+      break
+    case 'relate': {
+      const m = note(s, a.target)
+      check(n && m && m !== n && n.v === a.v && m.v === a.tv && active(n) && active(m))
+      s.dismissed.push([n.id, m.id].sort().join())
+      if (a.action === 'link') n.links = [...new Set([...n.links, m.id])]
+      if (a.action === 'merge') {
+        check(allowed(s, n) === allowed(s, m), 'Review privacy settings first')
+        revise(
+          n,
+          { ...n, body: n.body + '\n\n' + (a.proposal || m.body), files: [...n.files, ...m.files] },
+          author + ' · merge',
+          now,
+          [...new Set([...n.captures, ...m.captures])],
+        )
+        n.links.push(...m.links)
+        if (author !== 'AI') {
+          revise(m, m, author, now)
+          m.merged = n.id
+          m.status = 'archived'
+          for (const x of s.notes) x.links = x.links.map((i) => (i === m.id ? n.id : i))
+        }
+      }
+      break
+    }
+    case 'prefs':
+      if (
+        ['ai', 'organize', 'index', 'wiki', 'cards', 'ask', 'feedback', 'blocked', 'telegram'].some(
+          (k) =>
+            JSON.stringify(s.prefs[k as keyof Settings]) !== JSON.stringify(a.data[k as keyof Settings]),
+        )
+      )
+        s.epoch++
+      s.prefs = a.data
+      break
+    case 'card': {
+      check((c?.v ?? 0) === a.v)
+      const next = {
+        ...a.data,
+        id: a.id,
+        v: a.v + 1,
+        memory: c?.memory,
+        generated: c?.generated ?? author === 'AI',
+        stale: false,
+        suspended: false,
+      }
+      check(eligible(s, next), 'Check source permissions, passages and review policy')
+      check(new Set(next.sources.map((x) => x.id)).size === next.sources.length)
+      if (c) Object.assign(c, next)
+      else {
+        s.cards.push(next)
+        if (next.generated) s.generated.push(next.type)
+      }
+      break
+    }
+    case 'suspend':
+      check(c && a.v === c.v)
+      c.suspended = a.value
+      c.v++
+      break
+    case 'start': {
+      const date = day(now, tz)
+      if (s.session?.date === date && (!a.extra || current(s))) return state
+      s.session = { date, id: a.id, queue: select(s, now, a.extra), pos: 0, extra: a.extra }
+      break
+    }
+    case 'grade': {
+      const r = s.session
+      check(
+        r && r.id === a.session && c && current(s) === c && a.v === c.v,
+        'Review already advanced or source changed',
+      )
+      if (a.rating) {
+        const p = previews(c, now)[a.rating - 1]
+        c.memory = memory.parse(JSON.parse(JSON.stringify(p.card)))
+        c.v++
+        s.events.push({
+          id: key,
+          card: c.id,
+          session: r.id,
+          at: now,
+          rating: a.rating,
+          revision: a.v,
+          log: JSON.stringify(p.log),
+        })
+      }
+      r.pos++
+      break
+    }
+  }
+  if (['prefs', 'save', 'relate', 'status', 'delete'].includes(a.op)) {
+    for (const m of s.notes)
+      for (const match of m.body.matchAll(/\[\[([^\]]+)]]/g)) {
+        const t = resolve(s, match[1])
+        if (t && m !== t && !m.links.includes(t.id)) m.links.push(t.id)
+      }
+    for (const card of s.cards)
+      for (const x of card.sources) {
+        const m = note(s, x.id)
+        if (!allowed(s, m) || m.policy === 'Never' || !m.body.includes(x.quote)) {
+          if (!card.stale) card.v++
+          card.stale = true
+        } else x.v = m.v
+      }
+    s.suggestions = s.suggestions.filter(
+      (p) =>
+        [p.a, p.b].every((i) => allowed(s, note(s, i))) &&
+        note(s, p.a)?.v === p.av &&
+        note(s, p.b)?.v === p.bv &&
+        !s.dismissed.includes([p.a, p.b].sort().join()),
+    )
+  }
+  const r = s.session
+  if (r) {
+    while (r.pos < r.queue.length && !current(s)) r.pos++
+    const next = current(s)
+    if (next && !r.extra && (a.op === 'start' || old !== next.id)) s.shown.push(next.type)
+  }
+  return s
+}
+export function dispatch(s: State, action: Op, at = Date.now()) {
+  return apply(s, { action, key: uid() }, at)
+}

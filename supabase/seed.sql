@@ -1,0 +1,1 @@
+-- Local fixtures are opt-in. See README.

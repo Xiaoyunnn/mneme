@@ -1,0 +1,181 @@
+import { assets } from '../../shared/portable'
+import { wake } from '../../server/wake'
+import { z } from 'zod'
+import { uid, allowed, envelope, note, schema, active } from '../../shared/core'
+import { ask, evaluate, search } from '../../server/ai'
+import { meter, limits, routes } from '../../server/meter'
+import {
+  automatic,
+  connection,
+  change,
+  env,
+  hash,
+  job,
+  zone,
+  production,
+  enqueue,
+} from '../../server/db'
+import { drain } from '../../server/jobs'
+const json = (value: unknown, status = 200) =>
+  Response.json(value, { status, headers: { 'cache-control': 'private,no-store' } })
+const input = z.object({
+  q: z.string().trim().min(1).max(2000),
+  id: z.uuid().nullish(),
+  advanced: z.boolean().optional(),
+})
+export default async function handler(req: Request) {
+  if (req.method !== 'POST') return json({ error: 'POST required' }, 405)
+  const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1]
+  if (!token) return json({ error: 'Sign in' }, 401)
+  try {
+    const store = connection(),
+      { db, o } = store
+    const { data: user, error } = await db.auth.getUser(token)
+    if (error || !user.user) return json({ error: 'Sign in again' }, 401)
+    if (user.user.id !== o) return json({ error: 'Owner access required' }, 403)
+    const { s, rev } = await store.read()
+    if (!(await store.rpc('throttle'))) return json({ error: 'Slow down' }, 429)
+    const raw = await req.text()
+    if (Buffer.byteLength(raw) > 4300000) return json({ error: 'Request too large' }, 413)
+    const { action, data } = JSON.parse(raw)
+    if (action === 'sync') {
+      if (!data) return json({ state: s, zone })
+      const { action: a, key } = envelope.parse(data)
+      try {
+        let queued = false
+        const state = await store.mutate((latest, work) => {
+          const next = change(latest, a, key)
+          if (next !== latest && a.op === 'save') automatic(next, note(next, a.id)!, work, !a.v)
+          if (next !== latest && a.op === 'delete') {
+            const keep = new Set(assets(next).map((x) => x.id))
+            const removed = assets(latest)
+              .map((x) => x.id)
+              .filter((id) => !keep.has(id))
+            if (removed.length) work.push({ kind: 'cleanup', key: 'delete:' + key, payload: removed })
+          }
+          queued = !!work.length
+          return next
+        })
+        if (queued) await wake()
+        return json({ state, zone })
+      } catch (e) {
+        if (/Conflict|advanced|source|policy/.test((e as Error).message))
+          return json({ error: 'Conflict' }, 409)
+        throw e
+      }
+    }
+    if (action === 'restore') {
+      const next = schema.parse(data)
+      if (s.notes.length || s.events.length || s.captures.length)
+        return json({ error: 'Restore requires an empty library' }, 409)
+      next.prefs.ai = next.prefs.delivery = next.prefs.telegram = false
+      delete next.prompt
+      next.epoch = s.epoch + 1
+      if (!(await store.commit(rev, next))) return json({ error: 'Conflict' }, 409)
+      return json(true)
+    }
+    if (action === 'ask') {
+      const { q, id, advanced } = input.parse(data)
+      return json(await ask(store, q, advanced, id ?? undefined))
+    }
+    if (action === 'search')
+      return json(
+        (await search(store, s, meter(store, s, rev), input.parse(data).q, false)).map((x) => x.id),
+      )
+    if (action === 'feedback') {
+      const { id, text } = z.object({ id: z.uuid(), text: z.string().max(4000) }).parse(data)
+      const c = s.cards.find((c) => c.id === id)
+      if (c) return json(await evaluate(s, c, text, meter(store, s, rev)))
+    }
+    if (action === 'generate') {
+      const { feature, ids, advanced } = z
+        .object({
+          feature: z.enum(['organize', 'cards', 'index']),
+          ids: z.uuid().array().min(1).max(10),
+          advanced: z.boolean().optional(),
+        })
+        .parse(data)
+      const notes = ids.map((id) => note(s, id)!)
+      if (!notes.every((n) => allowed(s, n))) return json({ error: 'Check permissions' }, 403)
+      await enqueue(store, job(s, feature, notes, advanced, feature === 'cards' ? uid() : ''))
+      await wake()
+      return json(true)
+    }
+    if (action === 'delivery') {
+      if (!production() || env.TELEGRAM_ENABLED !== 'true' || !s.prefs.telegram)
+        return json({ error: 'Telegram disabled' }, 400)
+      await enqueue(store, { key: uid(), kind: 'delivery', payload: { cmd: 'review' } })
+      await wake()
+      return json(true)
+    }
+    if (action === 'worker') {
+      await drain(store, 1)
+      return json(true)
+    }
+    if (action === 'retry') {
+      const { error } = await db
+        .from('jobs')
+        .update({ tries: 0, status: 'ready', lease: new Date().toISOString() })
+        .eq('owner', o)
+        .eq('status', 'failed')
+        .eq('key', z.string().parse(data.key))
+      if (error) throw Error()
+      return json(true)
+    }
+    if (action === 'usage') {
+      const [{ data: prices, error }, { data: jobs, error: failure }] = await Promise.all([
+        db.from('prices').select('*'),
+        db
+          .from('jobs')
+          .select('status,key,kind,error')
+          .eq('owner', o)
+          .in('status', ['failed', 'ready', 'running']),
+      ])
+      if (error || failure) throw Error()
+      const rows = []
+      for (let start = 0; ; start += 500) {
+        const page = await db
+          .from('ledger')
+          .select('at,feature,version,attempt,status,input,cached,output,held,spent')
+          .eq('owner', o)
+          .order('at')
+          .order('key')
+          .range(start, start + 499)
+        if (page.error) throw Error()
+        rows.push(...page.data)
+        if (page.data.length < 500) break
+      }
+      return json({
+        rows,
+        prices,
+        jobs,
+        limits,
+        routes,
+        server: env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY,
+        telegram: env.TELEGRAM_ENABLED === 'true',
+        mirror: env.MIRROR_ENABLED === 'true',
+        count: s.notes.filter(active).length,
+      })
+    }
+    if (action === 'token' && env.MIRROR_ENABLED === 'true') {
+      const secret = uid() + uid()
+      const { error } = data.revoke
+        ? await db.from('mirror_keys').delete().eq('owner', o)
+        : await db.from('mirror_keys').upsert({ owner: o, digest: hash(secret) })
+      if (error) throw Error()
+      return json(data.revoke ? 'Revoked' : secret)
+    }
+    return json({ error: 'Unavailable' }, 400)
+  } catch (e) {
+    if (e instanceof z.ZodError || e instanceof SyntaxError) return json({ error: 'Check input' }, 400)
+    const msg = (e as Error).message
+    return json(
+      {
+        error: /^(Owner|AI disabled|Verify model|block |Model unavailable)/.test(msg)
+          ? msg
+          : 'Service unavailable',
+      },
+      503,
+    )
+  }
+}

@@ -10,3 +10,8 @@ supabase/.temp/
 supabase/.branches/
 
 *.local
+.local/
+playwright-report/
+test-results/
+__pycache__/
+.DS_Store
