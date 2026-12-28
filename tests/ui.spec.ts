@@ -105,6 +105,8 @@ test('Markdown spacing and long code stay within the note reader', async ({ page
   await expect(links).toHaveCount(2)
   for (const width of [1440, 320]) {
     await p.setViewportSize({ width, height: 844 })
+    await expect(body.locator('blockquote')).toHaveCSS('padding', '20px 24px')
+    await expect(body.locator('blockquote > strong:first-child')).toHaveCSS('margin-bottom', '8px')
     for (const link of await links.all()) {
       await expect(link).toHaveCSS('text-decoration-line', 'underline')
       await expect(link).toHaveCSS('text-decoration-style', 'dashed')
