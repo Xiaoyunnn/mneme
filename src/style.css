@@ -91,6 +91,7 @@
   min-width: 0;
 }
 body {
+  -webkit-font-smoothing: antialiased;
   font:
     1rem/1.5 DMSans,
     'Noto Sans CJK SC',
@@ -104,12 +105,12 @@ h1,
 h2,
 summary {
   font:
-    normal 1.625rem/1.32 Lora,
+    normal 1.375rem/1.32 Lora,
     serif;
   letter-spacing: -0.03em;
 }
 h1 {
-  font-size: 2.5rem;
+  font-size: 2.25rem;
 }
 a,
 button,
@@ -141,7 +142,8 @@ footer,
 small,
 .cardbar a,
 .reader details a,
-.review .stack a {
+.review .stack a,
+aside footer a {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -566,7 +568,6 @@ aside footer small {
   letter-spacing: 0;
   font-weight: 400;
 }
-.c0,
 .marker {
   --tone: var(--primary);
   --tint: var(--soft);
@@ -606,11 +607,6 @@ aside footer button {
 aside footer hr {
   margin: 10px 0 25px;
 }
-aside footer a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 aside footer a svg {
   margin-left: auto;
   color: var(--muted);
@@ -632,7 +628,7 @@ aside footer a svg {
   padding: 41px 62px;
 }
 .hello h1 {
-  font-size: 2.8125rem;
+  font-size: 2.375rem;
   margin-top: 8px;
 }
 .hello svg:not(.primary svg) {
@@ -658,7 +654,7 @@ aside footer a svg {
   color: #135852;
 }
 .banner h2 {
-  font-size: 2.6875rem;
+  font-size: 2.25rem;
   margin: 10px 0 3px;
 }
 .banner p {
@@ -710,9 +706,15 @@ aside footer a svg {
 }
 .capture button {
   background: var(--soft);
+  position: relative;
   min-height: 38px;
   min-width: 38px;
   margin: 3px;
+}
+.capture button::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
 }
 .columns {
   display: grid;
@@ -753,6 +755,7 @@ aside footer a svg {
 .recent > a {
   position: relative;
   flex: 1;
+  min-height: 44px;
   margin-left: calc(-1 * var(--hover-padding));
   padding-left: calc(58px + var(--hover-padding));
   padding-block: 5px;
@@ -764,10 +767,6 @@ aside footer a svg {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.recent strong {
-  font-size: 1.06rem;
-  margin-bottom: 3px;
 }
 .recent .marker,
 .list .marker {
@@ -804,7 +803,7 @@ time,
   border: 1px solid var(--border);
 }
 .rediscover h2 {
-  font-size: 1.68rem;
+  font-size: 1.4375rem;
   max-width: 16ch;
   margin: 8px 0 14px;
 }
@@ -837,12 +836,12 @@ time,
 }
 .list h1 {
   margin-right: auto;
-  font-size: 1.9rem;
+  font-size: 1.625rem;
 }
 .list .primary {
   padding: 0 var(--hover-padding);
-  min-height: 42px;
-  min-width: 42px;
+  min-height: 44px;
+  min-width: 44px;
 }
 .list .search {
   margin-block: 22px 10px;
@@ -942,6 +941,7 @@ time,
   flex-wrap: wrap;
 }
 .metadata a {
+  min-width: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -955,7 +955,6 @@ time,
   margin-left: auto;
   margin-right: calc(-1 * var(--hover-padding));
   color: var(--primary);
-  min-width: 44px;
   justify-content: flex-end;
 }
 .note-tag {
@@ -989,22 +988,22 @@ time,
   line-height: 1.25;
 }
 .prose h1 {
-  font-size: 2em;
+  font-size: 1.8125rem;
 }
 .prose h2 {
-  font-size: 1.5em;
+  font-size: 1.375rem;
 }
 .prose h3 {
-  font-size: 1.25em;
+  font-size: 1.1875rem;
 }
 .prose h4 {
-  font-size: 1em;
+  font-size: 0.9375rem;
 }
 .prose h5 {
-  font-size: 0.875em;
+  font-size: 0.84375rem;
 }
 .prose h6 {
-  font-size: 0.85em;
+  font-size: 0.8125rem;
 }
 .prose small {
   font-size: 90%;
@@ -1117,7 +1116,7 @@ time,
   margin-bottom: 0;
 }
 summary {
-  font-size: 1.5rem;
+  font-size: 1.25rem;
   display: block;
   margin-bottom: 5px;
 }
@@ -1128,6 +1127,9 @@ summary {
 }
 .cardbar .primary {
   padding: 0 32px;
+}
+.cardbar a.primary {
+  color: white;
 }
 .page,
 .review {
@@ -1231,9 +1233,6 @@ form:not(.capture) {
   text-align: center;
   max-width: 600px;
 }
-.review > header strong {
-  font-size: 1.1rem;
-}
 .review > header button:first-child {
   margin-left: -12px;
 }
@@ -1268,13 +1267,16 @@ form:not(.capture) {
   margin: 10px 0 34px;
 }
 .question h2 {
-  font-size: 1.625rem;
+  text-wrap: balance;
+  letter-spacing: -0.016em;
+  font-size: 1.4375rem;
   margin: 18px 0 20px;
 }
 .question hr {
   margin-bottom: 21px;
 }
 .question p {
+  max-width: 31ch;
   margin: 12px 0 32px;
   line-height: 1.62;
   white-space: pre-wrap;
@@ -1443,7 +1445,8 @@ form:not(.capture) {
     padding: calc(14px + env(safe-area-inset-top)) 20px 40px;
   }
   .hello h1 {
-    font-size: 1.8125rem;
+    font-size: 1.5625rem;
+    letter-spacing: -0.04em;
     margin-top: 10px;
   }
   small {
@@ -1460,15 +1463,14 @@ form:not(.capture) {
     border-radius: 16px;
     padding: 20px 19px;
     margin: 15px 0 17px;
-    background-size:
-      auto,
-      auto 100%;
+    background-image:
+      linear-gradient(to right, #f9efdc 20%, #f9efdc66 55%, transparent 75%), url('/alpine-lake.png');
     background-position:
       center,
-      calc(100% + 35px) center;
+      calc(100% + 44px) center;
   }
   .banner h2 {
-    font-size: 1.65rem;
+    font-size: 1.4375rem;
     margin: 8px 0 2px;
   }
   .banner p,
@@ -1496,6 +1498,9 @@ form:not(.capture) {
     min-height: 33px;
     padding-inline: 6px;
   }
+  .capture button::after {
+    inset: -6px;
+  }
   .columns {
     display: block;
     margin-top: 27px;
@@ -1503,8 +1508,12 @@ form:not(.capture) {
   .columns header {
     margin: 0 0 3px;
   }
-  .columns h2 {
-    font-size: 1.35rem;
+  h2,
+  .rediscover h2 {
+    font-size: 1.1875rem;
+  }
+  summary {
+    font-size: 1.125rem;
   }
   .recent {
     min-height: 71px;
@@ -1519,7 +1528,7 @@ form:not(.capture) {
     padding-left: calc(48px + var(--hover-padding));
   }
   .recent strong {
-    font-size: 0.9rem;
+    font-size: 0.875rem;
   }
   .recent .marker svg {
     width: 36px;
@@ -1573,7 +1582,32 @@ form:not(.capture) {
     margin: 18px auto;
   }
   h1 {
-    font-size: 1.8rem;
+    font-size: 1.625rem;
+  }
+  .list .search {
+    font-size: 1rem;
+  }
+  .list h1 {
+    font-size: 1.4375rem;
+  }
+  .prose,
+  .prose h4 {
+    font-size: 0.875rem;
+  }
+  .prose h1 {
+    font-size: 1.5rem;
+  }
+  .prose h2 {
+    font-size: 1.25rem;
+  }
+  .prose h3 {
+    font-size: 1.125rem;
+  }
+  .prose h5 {
+    font-size: 0.8125rem;
+  }
+  .prose h6 {
+    font-size: 0.75rem;
   }
   .metadata {
     gap: 6px;
@@ -1585,13 +1619,31 @@ form:not(.capture) {
     padding: 0 12px;
   }
   .review {
-    padding: calc(5px + env(safe-area-inset-top)) 19px calc(10px + env(safe-area-inset-bottom));
+    padding: calc(8px + env(safe-area-inset-top)) 19px calc(10px + env(safe-area-inset-bottom));
   }
   .progress {
     margin: 15px 2px 3px;
   }
+  .review .count {
+    margin-bottom: 15px;
+  }
+  .review > .notice {
+    position: static;
+  }
   .question {
     margin-top: 11px;
+    padding-bottom: 24px;
+  }
+  .question > header {
+    margin-bottom: 20px;
+  }
+  .review .question h2 {
+    font-size: 1.3125rem;
+    max-width: 16ch;
+    text-wrap: pretty;
+  }
+  .review .question p {
+    max-width: 28ch;
   }
   .question small {
     font-size: 0.67rem;
@@ -1610,96 +1662,4 @@ form:not(.capture) {
   * {
     scroll-behavior: auto !important;
   }
-}
-
-.cardbar a.primary {
-  color: white;
-}
-.question h2 {
-  text-wrap: balance;
-  letter-spacing: -0.016em;
-}
-.question p {
-  max-width: 31ch;
-}
-@media (max-width: 760px) {
-  .banner {
-    background-image:
-      linear-gradient(to right, #f9efdc 20%, #f9efdc66 55%, transparent 75%), url('/alpine-lake.png');
-  }
-  .question {
-    padding-bottom: 24px;
-  }
-  .question > header {
-    margin-bottom: 20px;
-  }
-  .recent strong {
-    font-size: 1rem;
-  }
-}
-
-.capture button,
-.capture label {
-  position: relative;
-}
-.capture button:after {
-  content: '';
-  position: absolute;
-  inset: -5px;
-}
-@media (max-width: 760px) {
-  .capture button:after {
-    inset: -6px;
-  }
-  .hello h1 {
-    letter-spacing: -0.018em;
-  }
-  .recent strong {
-    font-size: 0.9rem;
-  }
-  .review .question h2 {
-    font-size: 1.59rem;
-    max-width: 16ch;
-    text-wrap: pretty;
-  }
-  .review .question p {
-    max-width: 28ch;
-  }
-  .review .count {
-    margin-bottom: 15px;
-  }
-  .review > .notice {
-    position: static;
-  }
-}
-
-body {
-  -webkit-font-smoothing: antialiased;
-}
-@media (max-width: 760px) {
-  .hello h1 {
-    letter-spacing: -0.04em;
-    font-size: 1.78rem;
-  }
-  .review {
-    padding-top: calc(8px + env(safe-area-inset-top));
-  }
-  .list .search {
-    font-size: 1rem;
-  }
-  .banner {
-    background-position:
-      center,
-      calc(100% + 44px) center;
-  }
-}
-.recent > a {
-  min-height: 44px;
-}
-.metadata a {
-  min-width: 44px;
-}
-.list .primary {
-  min-width: 44px;
-  min-height: 44px;
 }

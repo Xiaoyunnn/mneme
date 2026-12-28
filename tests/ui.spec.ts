@@ -32,7 +32,33 @@ test('screens', async ({ page: p }) => {
   await p.reload()
   await expect(p.getByText('Card 3 of 5')).toBeVisible()
 })
-test('Markdown font sizes follow GitHub on desktop and mobile', async ({ page: p }) => {
+test('Home, flashcards and page headings scale down on phones', async ({ page: p }) => {
+  const checkSizes = async (sizes: Record<string, [number, number]>) => {
+    for (const width of [1440, 390, 320]) {
+      await p.setViewportSize({ width, height: 844 })
+      if ('.recent strong' in sizes) {
+        await expect(p.locator('.recent strong').first()).toHaveCSS('margin-bottom', '0px')
+      }
+      for (const [selector, [desktop, phone]] of Object.entries(sizes)) {
+        await expect(p.locator(selector).first()).toHaveCSS('font-size', `${width <= 760 ? phone : desktop}px`)
+      }
+    }
+  }
+  await checkSizes({
+    '.hello h1': [38, 25],
+    '.banner h2': [36, 23],
+    '.columns header h2': [22, 19],
+    '.recent strong': [16, 14],
+    '.rediscover h2 a': [23, 19],
+  })
+  await p.getByText('Start review').click()
+  await checkSizes({ '.question h2': [23, 21] })
+  await p.goto('/library')
+  await checkSizes({ '.list h1': [26, 23] })
+  await p.goto('/settings')
+  await checkSizes({ '.page h1': [36, 26], '.page h2': [22, 19] })
+})
+test('Note titles and Markdown use responsive font sizes', async ({ page: p }) => {
   await p.goto('/library/new')
   await p.getByLabel('Title').fill('Font sizes')
   const blocks = [
@@ -51,20 +77,24 @@ test('Markdown font sizes follow GitHub on desktop and mobile', async ({ page: p
   await p.getByLabel('Markdown').fill(blocks.join('\n\n'))
   await p.getByRole('button', { name: 'Save', exact: true }).click()
   const body = p.locator('.prose')
-  for (const width of [1440, 320]) {
+  for (const width of [1440, 390, 320]) {
     await p.setViewportSize({ width, height: 844 })
-    for (const [index, size] of [32, 24, 20, 16, 14, 13.6].entries()) {
+    const mobile = width <= 760
+    const sizes = mobile ? [24, 20, 18, 14, 13, 12] : [29, 22, 19, 15, 13.5, 13]
+    await expect(p.locator('.reader article > h1')).toHaveCSS('font-size', mobile ? '26px' : '36px')
+    for (const [index, size] of sizes.entries()) {
       const heading = body.locator(`:scope > h${index + 1}`)
       await expect(heading).toHaveCSS('font-size', `${size}px`)
       await expect(heading).toHaveCSS('padding-bottom', '0px')
     }
     for (const selector of [':scope > p', 'blockquote p', 'th', 'td']) {
-      await expect(body.locator(selector)).toHaveCSS('font-size', '16px')
+      await expect(body.locator(selector)).toHaveCSS('font-size', mobile ? '14px' : '16px')
     }
-    await expect(body.locator('h2 code')).toHaveCSS('font-size', '24px')
-    await expect(body.locator('p code')).toHaveCSS('font-size', '13.6px')
-    await expect(body.locator('pre code')).toHaveCSS('font-size', '13.6px')
-    await expect(body.locator('sup')).toHaveCSS('font-size', '12px')
+    await expect(body.locator('h2 code')).toHaveCSS('font-size', `${sizes[1]}px`)
+    for (const selector of ['p code', 'pre code']) {
+      await expect(body.locator(selector)).toHaveCSS('font-size', mobile ? '11.9px' : '13.6px')
+    }
+    await expect(body.locator('sup')).toHaveCSS('font-size', mobile ? '10.5px' : '12px')
     await expect(body.locator('.footnotes p')).toHaveCSS('font-size', '12px')
   }
 })
