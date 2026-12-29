@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -28,6 +29,8 @@ export interface Usage {
     target?: string
     step?: string
     feature?: string
+    command?: string
+    attachment?: string
   }[]
 }
 export function UsagePanel() {
@@ -71,6 +74,10 @@ export function UsagePanel() {
     await api('retry', { key })
     await load()
   }
+  async function deleteJob(key: string) {
+    if (!demo) await api('deleteJob', { key })
+    set((current) => current && { ...current, jobs: current.jobs.filter((job) => job.key !== key) })
+  }
   async function indexHistorical() {
     const list = s.notes.filter((n) => allowed(s, n))
     const encoder = new TextEncoder()
@@ -89,13 +96,13 @@ export function UsagePanel() {
         </AsyncButton>
       </header>
       {demo && (
-        <p className="usage-demo">Sample data · Retries are simulated. Refresh resets the demo.</p>
+        <p className="usage-demo">Sample data · Job actions are simulated. Refresh resets the demo.</p>
       )}
       {error && <p role="status">{error}</p>}
       {data && (
         <>
           <Budget data={data} />
-          <Jobs jobs={data.jobs} load={load} retry={retry} />
+          <Jobs jobs={data.jobs} load={load} retry={retry} deleteJob={deleteJob} />
           <Activity data={data} />
           {!demo && data.server && s.prefs.ai && s.prefs.index && (
             <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>
@@ -209,14 +216,61 @@ function Budget({ data: d }: { data: Usage }) {
   )
 }
 
+type JobAction = (key: string) => Promise<void>
+
+function FailedJobActions({
+  jobKey,
+  retry,
+  deleteJob,
+}: {
+  jobKey: string
+  retry: JobAction
+  deleteJob: JobAction
+}) {
+  const [busy, setBusy] = useState(false)
+  async function run(action: JobAction) {
+    setBusy(true)
+    try {
+      await action(jobKey)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <AsyncButton disabled={busy} onAction={() => run(retry)}>
+        Retry job
+      </AsyncButton>
+      <AsyncButton
+        className="danger"
+        title="Delete failed job"
+        aria-label="Delete failed job"
+        disabled={busy}
+        onAction={async () => {
+          if (
+            confirm(
+              'Delete this failed job? Saved notes and files will stay. You won’t be able to retry this job.',
+            )
+          )
+            await run(deleteJob)
+        }}
+      >
+        <X aria-hidden="true" />
+      </AsyncButton>
+    </div>
+  )
+}
+
 function Jobs({
   jobs,
   load,
   retry,
+  deleteJob,
 }: {
   jobs: Usage['jobs']
   load: () => Promise<void>
-  retry: (key: string) => Promise<void>
+  retry: JobAction
+  deleteJob: JobAction
 }) {
   const titles = new Map(s.notes.map((n) => [n.id, n.title]))
   const failed = jobs.filter((j) => j.status === 'failed')
@@ -234,6 +288,12 @@ function Jobs({
           <ul className="usage-card">
             {[...failed, ...active].map((j) => {
               const title = titles.get(j.source || j.target || '')
+              const receipt = j.kind === 'telegram' && j.command === 'saved'
+              const name = receipt
+                ? j.attachment
+                  ? 'Telegram attachment and confirmation'
+                  : 'Telegram save confirmation'
+                : label(j.feature || j.step || j.kind)
               const status =
                 j.status === 'failed'
                   ? 'Failed'
@@ -245,7 +305,7 @@ function Jobs({
               return (
                 <li key={j.key} className="usage-job">
                   <div className="usage-row">
-                    <strong>{label(j.feature || j.step || j.kind)}</strong>
+                    <strong>{name}</strong>
                     <span className="usage-tag" data-state={j.status}>
                       {status}
                     </span>
@@ -258,7 +318,7 @@ function Jobs({
                     </p>
                   )}
                   {j.status === 'failed' && (
-                    <AsyncButton onAction={() => retry(j.key)}>Retry job</AsyncButton>
+                    <FailedJobActions jobKey={j.key} retry={retry} deleteJob={deleteJob} />
                   )}
                 </li>
               )

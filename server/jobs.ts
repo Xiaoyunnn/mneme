@@ -67,7 +67,12 @@ export async function drain(store: Store, limit = 4) {
             lease: new Date(Date.now() + 5000).toISOString(),
             error: null,
           }
-        } else await telegram(store, { ...item.payload, partial: data.some((j) => j.status !== 'done') })
+        } else
+          await telegram(store, {
+            ...item.payload,
+            partial:
+              data.length < new Set(item.payload.after).size || data.some((j) => j.status !== 'done'),
+          })
       } else await telegram(store, item.payload)
     } catch (e) {
       const msg = e instanceof Error ? e.message : ''

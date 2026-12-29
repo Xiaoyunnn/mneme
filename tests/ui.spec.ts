@@ -457,7 +457,7 @@ test('Settings actions stay compact with paired exports and mirror controls', as
     for (const button of await settings.locator('button').all()) {
       const name = (await button.textContent())?.trim() ?? ''
       const soft = name === 'Refresh' || name.endsWith('Sync now')
-      const background = name === 'Sign out' ? 'rgb(136, 41, 27)' : 'rgb(19, 88, 82)'
+      const background = name === 'Sign out' || (await button.getAttribute('aria-label')) === 'Delete failed job' ? 'rgb(136, 41, 27)' : 'rgb(19, 88, 82)'
       await expect(button).toHaveCSS('background-color', soft ? 'rgb(230, 241, 235)' : background)
       await expect(button).toHaveCSS('color', soft ? 'rgb(19, 88, 82)' : 'rgb(255, 255, 255)')
       const box = await button.boundingBox()
@@ -816,6 +816,16 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   await expect(retry).toHaveCount(0)
   await usage.getByRole('button', { name: 'Refresh' }).click()
   await expect(retry).toBeEnabled()
+  const remove = usage.getByRole('button', { name: 'Delete failed job' })
+  await expect(remove).toHaveCount(1)
+  await expect(remove.locator('svg')).toBeVisible()
+  p.once('dialog', dialog => dialog.dismiss())
+  await remove.click()
+  await expect(delivery).toBeVisible()
+  p.once('dialog', dialog => dialog.accept())
+  await remove.click()
+  await expect(delivery).toHaveCount(0)
+  await expect(usage.getByText('Running')).toBeVisible()
   await expect(usage.getByText('Process next job')).toHaveCount(0)
   const budget = usage.locator('.usage-budget')
   await expect(budget).toHaveCount(2)

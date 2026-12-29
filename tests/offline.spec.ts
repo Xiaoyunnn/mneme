@@ -165,7 +165,7 @@ test.describe('Settings requests', () => {
     await signedIn(p, uid())
     const jobs = [
       { key: 'first', kind: 'delivery', status: 'failed' },
-      { key: 'second', kind: 'telegram', status: 'failed' },
+      { key: 'second', kind: 'telegram', command: 'saved', status: 'failed' },
     ]
     let calls = 0
     let release!: () => void
@@ -189,6 +189,11 @@ test.describe('Settings requests', () => {
       if (action === 'retry') {
         expect(route.request().postDataJSON().data).toEqual({ key: 'second' })
         jobs[1].status = 'ready'
+        return route.fulfill({ json: true })
+      }
+      if (action === 'deleteJob') {
+        expect(route.request().postDataJSON().data).toEqual({ key: 'first' })
+        jobs.shift()
         return route.fulfill({ json: true })
       }
       expect(action).toBe('delivery')
@@ -218,9 +223,14 @@ test.describe('Settings requests', () => {
     await expect(p.locator('.notice')).toContainText('Delivery queued')
     await expect(button).toBeEnabled()
     expect(calls).toBe(2)
-    const job = p.getByRole('listitem').filter({ hasText: 'Telegram message' })
+    const job = p.getByRole('listitem').filter({ hasText: 'Telegram save confirmation' })
     await job.getByRole('button', { name: 'Retry job' }).click()
     await expect(job).toContainText('Queued')
     await expect(p.getByRole('button', { name: 'Retry job' })).toHaveCount(1)
+    p.once('dialog', (dialog) => dialog.accept())
+    await p.getByRole('button', { name: 'Delete failed job' }).click()
+    await expect(p.getByText('Telegram review delivery')).toHaveCount(0)
+    await expect(job).toContainText('Queued')
+    expect(jobs.map((j) => j.key)).toEqual(['second'])
   })
 })

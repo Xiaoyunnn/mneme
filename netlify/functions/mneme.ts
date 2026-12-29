@@ -106,6 +106,24 @@ export default async function handler(req: Request) {
       await drain(store, 1)
       return json(true)
     }
+    if (action === 'deleteJob') {
+      const key = z.string().min(1).parse(data.key)
+      const jobs = db.from('jobs')
+      // Webhook replays and repeated clock ticks must still match the original key.
+      const remove =
+        key.startsWith('tg:') || key.startsWith('daily:')
+          ? jobs.update({ status: 'cancelled', payload: null, error: null })
+          : jobs.delete()
+      const { data: removed, error } = await remove
+        .eq('owner', o)
+        .eq('key', key)
+        .eq('status', 'failed')
+        .select('key')
+        .maybeSingle()
+      if (error) throw Error()
+      if (!removed) return json({ error: 'Job no longer failed. Refresh to see its status.' }, 409)
+      return json(true)
+    }
     if (action === 'retry') {
       const key = z.string().parse(data.key)
       const { data: failed, error: lookupError } = await db
@@ -126,13 +144,16 @@ export default async function handler(req: Request) {
         if (!eligibleExtraction(s, task))
           return json({ error: 'Check the source version and extraction settings.' }, 409)
       }
-      const { error } = await db
+      const { data: retried, error } = await db
         .from('jobs')
         .update({ payload, tries: 0, error: null, status: 'ready', lease: new Date().toISOString() })
         .eq('owner', o)
         .eq('status', 'failed')
         .eq('key', key)
+        .select('key')
+        .maybeSingle()
       if (error) throw Error()
+      if (!retried) return json({ error: 'Job no longer failed. Refresh to see its status.' }, 409)
       await wake()
       return json(true)
     }
@@ -140,7 +161,7 @@ export default async function handler(req: Request) {
       db
         .from('jobs')
         .select(
-          'status,key,kind,error,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0',
+          'status,key,kind,error,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0,command:payload->>cmd,attachment:payload->file->>mime',
         )
         .eq('owner', o)
         .in('status', ['failed', 'ready', 'running'])
