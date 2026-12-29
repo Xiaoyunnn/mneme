@@ -29,6 +29,34 @@ Use **Settings → Source ingestion** to opt in for new Quick Capture and Telegr
 
 The web app shows progress for the latest queued Quick Capture on Today. For other jobs see **Settings → AI usage** and refresh or retry. The first 6,000 bytes of text are available in the note before optional organization. **Original captures → Read extracted text** opens the full private extraction. Text is capped at 350,000 bytes, and website downloads at 2 MB. Unsupported or oversized sources leave the saved original intact. Back up both the Markdown ZIP and JSON to preserve the text files and their references. The local demo saves settings and notes only. See [production setup](DEPLOYMENT.md#source-ingestion) for worker and model configuration.
 
+## Telegram commands
+
+Enable **Settings → Review & Telegram → Telegram access** and use the owner's private chat with the [configured bot](DEPLOYMENT.md#telegram-and-scheduled-work). Send a command as a new message. A direct reply to the current review question counts as an answer, even if you type a command.
+
+| Message | What Mneme does |
+| --- | --- |
+| `/help` | Lists commands and supported files. Works with AI and daily delivery off. |
+| `/save Read about spaced repetition` | Saves the text after the command. Plain text, links and supported attachments also save automatically. |
+| `/ask What did I learn about memory?` | Searches eligible notes. Returns matching passages and can generate a cited answer when AI and Ask are enabled. |
+| `/review` | Starts or resumes a review. Reply to the question or tap **Show answer**, then rate your recall. |
+| `/random` | Shows a random eligible note with a link to open it. |
+| `/open` | Shows the first eligible note. Use `/open <note-id>` for a specific note, copying the ID from its Library URL. |
+| `/undo` | Asks for confirmation before moving the latest eligible, unchanged Telegram capture to Trash. Edited or automatically revised captures are skipped. |
+
+### If the bot stays silent
+
+Check the Netlify **telegram** function logs around the time of the message. No request suggests a missing or misdirected webhook. A 403 can indicate a mismatched secret, user ID or chat ID. A 503 can indicate disabled Telegram access or a database issue. For a 200 response, check the queue in Supabase SQL Editor without exposing message contents.
+
+```sql
+select status, tries, lease, error
+from public.jobs
+where kind = 'telegram'
+order by lease desc
+limit 5;
+```
+
+The lease is a scheduling timestamp and can be in the future. If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 15-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
+
 ## Work with notes in Codex
 
 Open this checkout in Codex and supply the sources or an authorized export. The [project instructions](AGENTS.md) route knowledge requests to three repository skills. Try these prompts.
