@@ -1,6 +1,15 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
 import { parse } from 'yaml'
-import { active, draft, normalize, uid, type State, type Note, type Asset } from './core'
+import {
+  active,
+  draft,
+  normalize,
+  uid,
+  type State,
+  type Note,
+  type Asset,
+  type StoredAsset,
+} from './core'
 export const safe = (name: string) =>
   !!name &&
   !name
@@ -143,12 +152,13 @@ export function assets(s: State) {
   return [
     ...new Map(
       [...s.captures, ...s.notes, ...s.notes.flatMap((n) => n.history)]
-        .flatMap((n) => n.files)
+        .flatMap<StoredAsset>((n) => n.files)
+        .concat(s.extracts?.map((x) => x.file) ?? [])
         .map((x) => [x.id, x]),
     ).values(),
   ]
 }
-export async function pack(s: State, download: (a: Asset) => Promise<Blob>) {
+export async function pack(s: State, download: (a: StoredAsset) => Promise<Blob>) {
   const files: Record<string, Uint8Array> = Object.create(null)
   for (const n of s.notes.filter(active)) {
     const p = path(n)

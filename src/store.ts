@@ -19,6 +19,14 @@ export let state = empty(),
   issue = '',
   queue: Envelope[] = [],
   conflicts: Envelope[] = []
+export type CaptureStatus = { id: string; phase: 'pending' | 'complete' | 'failed' | 'unknown' }
+export let processing: CaptureStatus | undefined
+export function finishCapture(id: string, phase: CaptureStatus['phase']) {
+  if (processing?.id !== id) return
+  processing = { id, phase }
+  notify()
+}
+
 let serial = 0,
   busy = false
 const listeners = new Set<() => void>()
@@ -66,6 +74,7 @@ function cached() {
   return {
     ...state,
     notes,
+    extracts: state.extracts?.filter((x) => captures.has(x.capture)),
     captures: state.captures.filter((x) => captures.has(x.id)),
     cards: state.cards.filter((c) => c.sources.every((x) => noteIds.has(x.id))),
     suggestions: [],
@@ -143,7 +152,7 @@ export async function sync() {
     do {
       refresh = false
       const item = queue[0]
-      let response: { state: State; zone: string }
+      let response: { state: State; zone: string; queued?: boolean }
       try {
         response = await api('sync', item ?? null)
       } catch (e) {
@@ -161,6 +170,8 @@ export async function sync() {
         throw e
       }
       zone = response.zone
+      if (item?.action.op === 'save' && item.action.source === 'Web' && !item.action.v)
+        processing = response.queued ? { id: item.action.id, phase: 'pending' } : undefined
       if (item) queue.shift()
       state = response.state
       for (const q of queue)
@@ -206,14 +217,17 @@ export async function upload(file: File, name = file.name, id = uid()) {
     file.size > 4000000
   )
     throw Error('Choose PNG, JPG, WebP or PDF up to 4 MB')
-  if (demo) await set(asset.id, file)
-  else {
-    const { error } = await auth!.storage.from('attachments').upload(owner + '/' + asset.id, file)
-    if (error) throw Error('Upload failed')
-  }
+  await storeFile(asset.id, file)
   return asset
 }
-export async function download(a: Asset): Promise<Blob> {
+export async function storeFile(id: string, file: File) {
+  if (demo) await set(id, file)
+  else {
+    const { error } = await auth!.storage.from('attachments').upload(owner + '/' + id, file)
+    if (error) throw Error('Upload failed')
+  }
+}
+export async function download(a: Pick<Asset, 'id'>): Promise<Blob> {
   if (demo) return get(a.id) as Promise<Blob>
   const { data, error } = await auth!.storage.from('attachments').download(owner + '/' + a.id)
   if (error) throw Error('File unavailable')

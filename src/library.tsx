@@ -64,15 +64,21 @@ import {
   type Note,
   type Draft,
   type Asset,
+  type StoredAsset,
 } from '../shared/core'
 
-function AssetView({ a }: { a: Asset }) {
+function AssetView({ a }: { a: StoredAsset }) {
   const [src, set] = useState('')
+  const [text, setText] = useState<string>()
   useEffect(() => {
     let active = true,
       value = ''
     void download(a)
-      .then((b) => {
+      .then(async (b) => {
+        if (a.mime === 'text/plain') {
+          const value = await b.text()
+          if (active) setText(value)
+        }
         if (active) set((value = URL.createObjectURL(b)))
       })
       .catch(() => {
@@ -82,7 +88,19 @@ function AssetView({ a }: { a: Asset }) {
       active = false
       URL.revokeObjectURL(value)
     }
-  }, [a.id])
+  }, [a.id, a.mime])
+  if (src && text !== undefined)
+    return (
+      <>
+        <details>
+          <summary>Read extracted text</summary>
+          <pre>{text}</pre>
+        </details>
+        <a href={src} download={a.name}>
+          Download extracted text
+        </a>
+      </>
+    )
   return src ? (
     <a href={src} download={a.name}>
       {a.mime.startsWith('image') ? <img src={src} alt={a.name} /> : a.name}
@@ -422,6 +440,19 @@ function Evidence({ n }: { n: Note }) {
                   {x.source} · {new Date(x.at).toLocaleString()} · {x.language}
                 </strong>
                 <pre>{x.raw}</pre>
+                {x.files.map((a) => (
+                  <AssetView key={a.id} a={a} />
+                ))}
+                {s.extracts
+                  ?.filter((item) => item.capture === x.id)
+                  .map((item) => (
+                    <section key={item.file.id}>
+                      <h3>Extracted source</h3>
+                      <p>{[item.title, item.author, item.published].filter(Boolean).join(' · ')}</p>
+                      {item.url && <p>{item.url}</p>}
+                      <AssetView a={item.file} />
+                    </section>
+                  ))}
               </section>
             ))}
         {mode === 'history' &&

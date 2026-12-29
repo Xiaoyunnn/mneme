@@ -19,7 +19,16 @@ interface Usage {
   rows: Row[]
   routes: Record<string, string>
   limits: { monthly: number; daily: number; attempts: number }
-  jobs: { key: string; status: string; error: string; kind: string }[]
+  jobs: {
+    key: string
+    status: string
+    error: string
+    kind: string
+    source?: string
+    target?: string
+    step?: string
+    feature?: string
+  }[]
 }
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
@@ -56,7 +65,8 @@ export function UsagePanel() {
       {data ? <Dashboard data={data} /> : error}
       {data?.jobs.map((j) => (
         <div key={j.key}>
-          {j.kind} · {j.status} {j.error}
+          {j.feature || j.step || j.kind} · {j.status} {j.error}{' '}
+          {s.notes.find((n) => n.id === (j.source || j.target))?.title}
           {j.status === 'failed' && (
             <SettingsAction onAction={() => api('retry', { key: j.key }).then(load)}>
               Retry job

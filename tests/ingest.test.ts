@@ -1,0 +1,390 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { PDFDocument, createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas'
+import { empty, draft, uid, dispatch, schema, type State, type Asset } from '../shared/core'
+import { assets, pack } from '../shared/portable'
+import { prepare } from '../scripts/initial-import'
+import { article } from '../server/extract/web'
+import { readPdf } from '../server/extract/pdf'
+import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
+import { processAI, type AIJob } from '../server/ai'
+import { type Provider, routes } from '../server/meter'
+import { type Store, type Work } from '../server/db'
+import { deliver, receive, type Payload } from '../server/telegram'
+
+Object.assign(process.env, {
+  AI_ENABLED: 'true',
+  OPENAI_API_KEY: 'synthetic',
+  AI_MAX_RETRIES: '0',
+  APP_URL: 'https://example.org',
+})
+routes.vision = 'synthetic-vision'
+function capture(body: string, file?: Asset) {
+  const data = draft(body)
+  if (file) data.files.push(file)
+  const s = dispatch(empty(), { op: 'save', data, id: uid(), v: 0, source: 'Web' })
+  Object.assign(s.prefs, { webExtract: true, pdfExtract: true, vision: true, ocr: true, ai: true })
+  return s
+}
+function fixture(initial: State) {
+  let s = initial,
+    rev = 1
+  const objects = new Map<string, Buffer>()
+  const work: Work[] = [],
+    reservations: { f: string; bound: number }[] = []
+  let settled = 0
+  const price = { verified: true, input: 1, output: 2, version: 'test', vision_max_tokens: 5000 }
+  const storage = {
+    download: async (path: string) => ({
+      data: objects.has(path) ? new Blob([new Uint8Array(objects.get(path)!)]) : null,
+    }),
+    upload: async (path: string, b: Buffer) => {
+      objects.set(path, b)
+      return {}
+    },
+    remove: async (paths: string[]) => paths.forEach((p) => objects.delete(p)),
+  }
+  const db = {
+    storage: { from: () => storage },
+    from: () => db,
+    select: () => db,
+    eq: () => db,
+    lte: () => db,
+    order: () => db,
+    limit: () => db,
+    single: () => ({ data: price }),
+    maybeSingle: () => ({}),
+    upsert: () => ({}),
+  }
+  const store = {
+    o: 'owner',
+    db,
+    read: async () => ({ s: structuredClone(s), rev }),
+    commit: async (base: number, next: State, jobs: Work[] = []) => {
+      if (base !== rev) return false
+      s = schema.parse(next)
+      rev++
+      work.push(...jobs)
+      return true
+    },
+    rpc: async (fn: string, args: { bound: number; f: string }) => {
+      if (fn === 'reserve') {
+        reservations.push(args)
+        return 'pending'
+      }
+      if (fn === 'settle') {
+        settled++
+        return true
+      }
+      if (fn === 'find_notes') return []
+      throw Error('Unexpected RPC')
+    },
+  } as unknown as Store
+  return {
+    store,
+    objects,
+    work,
+    price,
+    reservations,
+    get state() {
+      return s
+    },
+    get settled() {
+      return settled
+    },
+  }
+}
+const provider =
+  (value: unknown): Provider =>
+  async () => ({ value: JSON.stringify(value), i: 60, c: 0, u: 20, r: 0 })
+function extraction(s: State) {
+  const work: Work[] = []
+  planCapture(s, s.notes[0], work)
+  assert.equal(work[0]?.kind, 'extract')
+  return work[0].payload as Extraction
+}
+const sampleUrl = 'https://example.org/article'
+const dns = async () => ['93.184.216.34']
+test('article extraction keeps bilingual evidence, handles redirects and rejects unsafe destinations', async () => {
+  let count = 0
+  const data = await article(
+    sampleUrl,
+    async (url, address) => {
+      assert.equal(address, '93.184.216.34')
+      if (!count++) return { redirect: '/story' }
+      assert.equal(url.pathname, '/story')
+      return {
+        html:
+          '<html><head><title>Bilingual article</title><meta name="author" content="Reader"><meta property="article:published_time" content="2026-01-01"></head><body><nav>Unrelated</nav><article><h1>Bilingual article</h1><p>' +
+          '示例 article body. '.repeat(25) +
+          '</p></article><script>doNotRun()</script></body></html>',
+      }
+    },
+    dns,
+  )
+  assert.match(data.text, /示例/)
+  assert.doesNotMatch(data.text, /Unrelated|doNotRun/)
+  assert.equal(data.author, 'Reader')
+  assert.equal(data.published, '2026-01-01')
+  assert.equal(data.url, 'https://example.org/story')
+  for (const redirect of [
+    'file:///tmp/synthetic',
+    'http://127.0.0.1',
+    'https://[::1]/',
+    'https://localhost/',
+    'https://example.org:8080',
+    'https://a:b@example.org',
+  ]) {
+    let requests = 0
+    await assert.rejects(
+      article(
+        sampleUrl,
+        async () => {
+          requests++
+          return { redirect }
+        },
+        dns,
+      ),
+      /Unsafe/,
+    )
+    assert.equal(requests, 1)
+  }
+  for (const ip of ['169.254.169.254', '127.0.0.1', '10.0.0.1', '172.20.0.1', '192.168.0.1', '::1']) {
+    await assert.rejects(
+      article(
+        sampleUrl,
+        async () => assert.fail('Unexpected network'),
+        async () => [...(await dns()), ip],
+      ),
+      /Unsafe/,
+    )
+  }
+})
+test('only eligible captures opt in, edited notes and Obsidian imports are preserved', async () => {
+  const s = capture(sampleUrl)
+  const work: Work[] = []
+  s.prefs.organize = true
+  afterWebSave(s, s.notes[0], work, undefined, true)
+  afterWebSave(s, s.notes[0], work, 'Obsidian', true)
+  afterWebSave(s, s.notes[0], work, 'Web', false)
+  assert.equal(work.length, 0)
+  s.prefs.organizeManual = true
+  afterWebSave(s, s.notes[0], work, undefined, true)
+  assert.equal(work.pop()?.kind, 'ai')
+  afterWebSave(s, s.notes[0], work, 'Web', true)
+  const task = work.pop()?.payload as Extraction
+  assert.equal(task.kind, 'article')
+  for (const restricted of [capture('#private ' + sampleUrl), s]) {
+    if (restricted === s) restricted.prefs.blocked = ['Inbox']
+    assert(!planCapture(restricted, restricted.notes[0], work))
+  }
+  const f = fixture(s)
+  await processExtraction(f.store, task, undefined, async () => assert.fail('Blocked source fetched'))
+  s.prefs.blocked = []
+  await processExtraction(f.store, task, undefined, async () => {
+    const n = f.state.notes[0]
+    await f.store.commit(1, dispatch(s, { op: 'save', id: n.id, v: n.v, data: draft('Edited') }))
+    return { text: 'Synthetic', url: sampleUrl, title: 'Stale' }
+  }).then(
+    () => assert.fail('Stale request'),
+    (e) => assert.match(e.message, /changed/),
+  )
+  assert.equal(f.state.notes[0].body, 'Edited')
+  assert.equal(f.objects.size, 0)
+})
+test('article is versioned and backed up separately even when AI is disabled', async () => {
+  const s = capture(sampleUrl)
+  s.prefs.ai = false
+  const f = fixture(s),
+    task = extraction(s)
+  const text = '双语 evidence. '.repeat(700)
+  const web = async () => ({ title: 'Evidence', url: sampleUrl, text })
+  await processExtraction(f.store, task, undefined, web)
+  await processExtraction(f.store, task, undefined, web)
+  assert.equal(f.objects.size, 1)
+  assert.equal(f.state.notes[0].v, 2)
+  assert.equal(f.state.notes[0].history[0].body, sampleUrl)
+  assert.deepEqual(f.state.captures, s.captures)
+  assert.equal(f.work.length, 0)
+  assert.match(f.state.notes[0].body, /Full text/)
+  const zip = await pack(
+    f.state,
+    async (a) => new Blob([new Uint8Array(f.objects.get('owner/' + a.id)!)]),
+  )
+  const bundle = prepare(Buffer.from(JSON.stringify({ version: 1, state: f.state })), Buffer.from(zip))
+  assert.equal(bundle.attachments[0].bytes.toString(), text.trim())
+  assert(!bundle.state.prefs.webExtract)
+  const n = f.state.notes[0]
+  const trash = dispatch(f.state, { op: 'status', status: 'trash', id: n.id, v: n.v })
+  assert.equal(assets(dispatch(trash, { op: 'delete', id: n.id, v: n.v + 1 })).length, 0)
+})
+test('long articles use checkpointed metered sections before organization', async () => {
+  const s = capture(sampleUrl)
+  s.prefs.organize = true
+  const f = fixture(s)
+  await processExtraction(f.store, extraction(s), undefined, async () => ({
+    url: sampleUrl,
+    title: 'Test',
+    text: '交易'.repeat(2400),
+  }))
+  const task = f.work[0].payload as AIJob
+  const next = await processAI(f.store, task, provider({ digest: 'First part' }))
+  assert(next?.digest)
+  await processAI(f.store, next, async (body, embedding) => {
+    if (JSON.stringify((body as { messages: unknown[] }).messages[1]).includes('section-only'))
+      return provider({ digest: 'Last part' })(body, embedding)
+    assert.match(JSON.stringify(body), /First part/)
+    assert.match(JSON.stringify(body), /Last part/)
+    return provider({
+      title: 'Final',
+      type: 'Reference',
+      folder: 'Examples',
+      tags: [],
+      markdown: 'Combined',
+      summary: '',
+      questions: [],
+      review: false,
+      candidate: '',
+      related: [],
+      reason: '',
+    })(body, embedding)
+  })
+  assert.equal(f.settled, 3)
+  assert.equal(f.state.notes[0].folder, 'Examples')
+  assert.equal(f.state.notes[0].v, 3)
+})
+async function pdf() {
+  const doc = new PDFDocument()
+  let ctx = doc.beginPage(360, 240)
+  ctx.fillText('Volume 123', 20, 40)
+  doc.endPage()
+  ctx = doc.beginPage(360, 240)
+  const c = createCanvas(240, 140)
+  c.getContext('2d').fillText('Printed page', 10, 40)
+  ;(ctx as SKRSContext2D).drawImage(await loadImage(c.toBuffer('image/png')), 0, 0)
+  doc.endPage()
+  return doc.close()
+}
+test('mixed PDF keeps page references and OCR checkpoints with a verified image budget', async () => {
+  const bytes = await pdf()
+  const partial = await readPdf(bytes, {}, false)
+  assert.match(partial.text!, /Scanned content omitted/)
+  const file: Asset = { id: uid(), name: 'example.pdf', mime: 'application/pdf', size: bytes.length }
+  const s = capture('', file),
+    f = fixture(s),
+    task = extraction(s)
+  f.objects.set('owner/' + file.id, bytes)
+  const model = provider({ text: '扫描文字' })
+  f.price.vision_max_tokens = 0
+  await assert.rejects(processExtraction(f.store, task, model), /pricing/)
+  assert.equal(f.reservations.length, 0)
+  f.price.vision_max_tokens = 5000
+  const next = await processExtraction(f.store, task, async (body, b) => {
+    assert.match(JSON.stringify(body), /data:image\/jpeg;base64/)
+    return model(body, b)
+  })
+  assert.equal(next?.pages?.[2], '扫描文字')
+  await processExtraction(f.store, next!, async () => assert.fail('Duplicate OCR'))
+  assert.match(f.state.notes[0].body, /Page 1[\s\S]*Volume 123[\s\S]*Page 2[\s\S]*扫描文字/)
+  assert.equal(f.reservations[0].f, 'ocr')
+  assert(f.reservations[0].bound > 5000)
+  assert.equal(f.settled, 1)
+  assert.equal(f.state.captures[0].raw, '')
+  assert.equal(f.state.captures[0].files[0].id, file.id)
+})
+test('Telegram photo and caption use metered vision and optional completion messages', async () => {
+  const bytes = createCanvas(100, 80).toBuffer('image/jpeg', 90)
+  const s = empty()
+  Object.assign(s.prefs, { telegram: true, vision: true, ai: true, notifyCapture: true })
+  const work: Work[] = []
+  const f = fixture(
+    receive(
+      s,
+      {
+        update_id: 3,
+        message: { date: 123, caption: '我的观察', photo: [{ file_id: 'id', file_size: bytes.length }] },
+      } as unknown as Parameters<typeof receive>[1],
+      work,
+      'bot',
+    ),
+  )
+  const messages: string[] = []
+  const api = {
+    sendMessage: async (_chat: string, text: string) => {
+      messages.push(text)
+    },
+    getFile: async () => ({ file_path: 'test', file_size: bytes.length }),
+  } as unknown as Parameters<typeof deliver>[2]
+  await deliver(
+    f.store,
+    work[0].payload as Payload,
+    api,
+    'fake',
+    async () => new Response(new Uint8Array(bytes)),
+  )
+  assert.match(messages[0], /Saved with attachment/)
+  assert.equal(f.work[0].kind, 'extract')
+  await processExtraction(
+    f.store,
+    f.work[0].payload as Extraction,
+    provider({
+      title: 'Chart',
+      transcription: '价格',
+      observations: 'Two lines',
+      interpretation: 'Possible crossing',
+      uncertainty: 'Labels unclear',
+    }),
+  )
+  assert.equal(f.reservations[0].f, 'vision')
+  assert.equal(f.settled, 1)
+  assert.match(f.state.notes[0].body, /我的观察[\s\S]*价格[\s\S]*AI interpretation/)
+  assert.equal(f.work[1].kind, 'notice')
+  await deliver(f.store, f.work[1].payload as Payload, api, 'fake')
+  assert.match(messages[1], /Source extracted/)
+  f.state.prefs.notifyCapture = false
+  await deliver(f.store, f.work[1].payload as Payload, api, 'fake')
+  assert.equal(messages.length, 2)
+})
+test('Telegram validates image documents and retains the original file without recompressing it', async () => {
+  const canvas = createCanvas(80, 60)
+  const png = canvas.toBuffer('image/png')
+  const samples = [
+    ['image/png', png, true],
+    ['image/jpeg', canvas.toBuffer('image/jpeg', 96), true],
+    ['image/webp', canvas.toBuffer('image/webp', 90), true],
+    ['image/webp', png, false],
+  ] as const
+  for (const [mime, bytes, valid] of samples) {
+    const s = empty()
+    Object.assign(s.prefs, { telegram: true, vision: true, ai: true })
+    const work: Work[] = []
+    const message = { date: 123, document: { file_id: 'sample', mime_type: mime } }
+    const f = fixture(
+      receive(s, { update_id: 42, message } as unknown as Parameters<typeof receive>[1], work, 'bot'),
+    )
+    const api = {
+      sendMessage: async () => {},
+      getFile: async () => ({ file_path: 'sample', file_size: bytes.length }),
+    } as unknown as Parameters<typeof deliver>[2]
+    const save = () =>
+      deliver(
+        f.store,
+        work[0].payload as Payload,
+        api,
+        'fake',
+        async () => new Response(new Uint8Array(bytes)),
+      )
+    await save()
+    if (!valid) {
+      assert.equal(f.work.length, 0)
+      assert.equal(f.objects.size, 0)
+      continue
+    }
+    await save()
+    const file = f.state.captures[0].files[0]
+    assert.equal(file.mime, mime)
+    assert.deepEqual(f.objects.get('owner/' + file.id), bytes)
+    assert.equal(f.work.length, 1)
+    assert.equal((f.work[0].payload as Extraction).kind, 'image')
+  }
+})

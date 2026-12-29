@@ -52,10 +52,10 @@ export function connection() {
 }
 export type Store = ReturnType<typeof connection>
 export type Work = { key: string; kind: string; payload: unknown }
-export const tasks = ['organize', 'wiki', 'cards', 'index', 'ask', 'feedback'] as const
+export const tasks = ['organize', 'wiki', 'cards', 'index', 'ask', 'feedback', 'vision', 'ocr'] as const
 export type Feature = (typeof tasks)[number]
 export const enabled = (s: State, f: Feature) =>
-  env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY && s.prefs.ai && s.prefs[f]
+  env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY && s.prefs.ai && !!s.prefs[f]
 export function job(s: State, f: Feature, notes: Note[], advanced = false, custom = ''): Work {
   if (!enabled(s, f) || !notes.length || notes.some((n) => !allowed(s, n))) throw Error('AI disabled')
   const payload = {

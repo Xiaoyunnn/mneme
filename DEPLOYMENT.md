@@ -168,9 +168,27 @@ select key,status,tries,lease,error from public.jobs
 
 Resume the same session from the web after rating in Telegram. Repeated callbacks must leave only one grade. See [Netlify scheduling](https://docs.netlify.com/build/functions/scheduled-functions/) and [background work](https://docs.netlify.com/build/functions/background-functions/). Pause daily delivery in Settings. For an immediate shutdown disable Telegram access, call Bot API deleteWebhook using your private shell, disable the server switch and redeploy. Rotate leaked secrets.
 
+## Source ingestion
+
+1. Apply the reviewed migration `20261229000100_extracted_sources.sql` using the migration steps above **before deploying the functions**. It adds plain text to the private attachments bucket, a nullable visual token ceiling to the price table and cleanup triggers for temporary processing data. It enables no paid features.
+2. Use the project's Node version and install lockfile dependencies including optional platform packages on the Netlify build machine. The PDF reader needs the native canvas binary plus the worker, fonts, character maps and decoders listed in `netlify.toml`. Build for the destination platform. Keep `APP_URL` set to the site's own production HTTPS origin. The app wakes its background worker when jobs are queued. The clock provides 15-minute recovery. No new hosted service or browser extension is needed.
+3. Website and PDF text extraction work independently of AI after the respective owner opt-in. The reader checks each redirect and pins the connection to a verified public IPv4 address. It requests no cookies or credentials and runs no page scripts. Keep private links and login tokens out of captures. See the [OWASP request forgery prevention guide](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+4. For vision or OCR only, configure `AI_MODEL_VISION` in production Functions. Choose a model that accepts [Chat Completions image inputs](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and structured JSON. Verify the exact model, high-detail image token cap and account rates before enabling it. This adapter requires visual tokens included in reported prompt usage and billed at the standard input token rate. Leave vision disabled if the model has separate image fees or the maximum cannot be verified.
+5. In the administrator SQL editor insert a new, versioned price record for that exact model, using the verified rates in nano-USD per token and a conservative upper bound for **one** high-detail image of any supported dimensions. The example is a parameter template. Replace all placeholders with verified values. Do not repurpose a historical price version.
+
+```sql
+insert into public.prices
+  (version,model,input,cached,output,reasoning,vision_max_tokens,verified)
+values
+  ('NEW_PRICE_VERSION','EXACT_VISION_MODEL',INPUT_RATE,CACHED_RATE,OUTPUT_RATE,OUTPUT_RATE,MAX_IMAGE_TOKENS,true);
+```
+
+6. Complete the spending controls below. In Settings enable AI and opt in to image analysis or scanned PDF reading separately. Enable PDF text extraction for scanned PDFs. Each image or page is reserved against the same budgets as other AI features. Long text is summarized in bounded sections only when organization is enabled. Enabling Telegram completion notices also requires Telegram access and the configured webhook. Article retrieval and messages are outbound actions.
+7. Inspect one synthetic source of each type with the appropriate permissions. Compare the source drawer and the saved note. For failures check **Settings → AI usage → Retry job**. A changed version or withdrawn permission blocks stale work. In-flight OCR and digest progress is stored in private job payloads. It is cleared on completion, source exclusion or permanent deletion. Turning off individual switches stops pending processing. A request already sent cannot be recalled.
+
 ## AI and spending
 
-No key is required. Keep all switches off to start. The code uses the OpenAI API through a single metered server adapter. To enable, verify model availability for your account and compare [standard short-context rates](https://developers.openai.com/api/docs/pricing) and [embedding rates](https://developers.openai.com/api/docs/models/text-embedding-3-small). Model IDs and limits are listed in the environment template. The initial rows use nano-USD per token. Input, cached input and output rates are separate. Reasoning is included in the completion count. Image and other unpriced requests remain disabled. Verify the deployment's billing tier and any prompt cache charges before approving a rate.
+No key is required. Keep all switches off to start. The code uses the OpenAI API through a single metered server adapter. To enable, verify model availability for your account and compare [standard short-context rates](https://developers.openai.com/api/docs/pricing) and [embedding rates](https://developers.openai.com/api/docs/models/text-embedding-3-small). Model IDs and limits are listed in the environment template. The initial rows use nano-USD per token. Input, cached input and output rates are separate. Reasoning is included in the completion count. Unpriced requests remain disabled. Vision also requires a verified image token ceiling. Verify the deployment's billing tier and any prompt cache charges before approving a rate.
 
 ```sql
 select * from public.prices order by effective;

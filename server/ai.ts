@@ -13,8 +13,20 @@ import {
   type State,
   type Card,
 } from '../shared/core'
-import { change, hash, env, enabled, automatic, job, type Store, type Feature, type Work } from './db'
-import { routes, route, meter, vector, type Run } from './meter'
+import { completion, digestSection, type Digest } from './ingest'
+import {
+  change,
+  files,
+  hash,
+  env,
+  enabled,
+  automatic,
+  job,
+  type Store,
+  type Feature,
+  type Work,
+} from './db'
+import { routes, route, meter, vector, type Run, type Provider } from './meter'
 export const chunks = (n: Note) =>
   [n.title, ...n.aliases, ...n.tags, n.body]
     .join('\n')
@@ -348,8 +360,16 @@ export async function indexNote(store: Store, n: Note, run: Run) {
   }
   return primary
 }
-export type AIJob = { ids: string[]; versions: number[]; epoch: number; f: Feature; advanced: boolean }
-export async function processAI(store: Store, p: AIJob) {
+export type AIJob = {
+  digest?: Digest
+  notifyCapture?: boolean
+  ids: string[]
+  versions: number[]
+  epoch: number
+  f: Feature
+  advanced: boolean
+}
+export async function processAI(store: Store, p: AIJob, provider?: Provider) {
   const { s, rev } = await store.read()
   const notes = p.ids.map((id) => note(s, id)!)
   if (
@@ -358,7 +378,7 @@ export async function processAI(store: Store, p: AIJob) {
     notes.some((n, i) => !allowed(s, n) || n.v !== p.versions[i])
   )
     return
-  const run = meter(store, s, rev),
+  const run = meter(store, s, rev, provider),
     work: Work[] = [],
     n = notes[0]
   if (p.f === 'index') {
@@ -398,13 +418,36 @@ export async function processAI(store: Store, p: AIJob) {
     const other = related(s, n).find((x) => allowed(s, x) && x.policy === 'Generate')
     if (other) notes.push(other)
   }
+  let evidence = n
+  if (p.f === 'organize' && n.author === 'Source extraction') {
+    const source = s.extracts?.find((x) => x.capture === n.id)
+    if (source && source.file.size > 6000) {
+      const blob = await files(store, source.file.id)
+      if (blob.size !== source.file.size || blob.size > 350000) throw Error('Invalid extracted source')
+      const digest = await digestSection(run, await blob.text(), p.digest)
+      if (typeof digest !== 'string') return { ...p, digest }
+      const caption = n.history.at(-1)?.body
+      evidence = {
+        ...n,
+        body: [caption, source.author, source.published, digest].filter(Boolean).join('\n\n'),
+      }
+    }
+  }
   const next =
     p.f === 'cards'
       ? await generate(s, notes, p.advanced, run)
       : p.f === 'wiki'
         ? await consolidate(s, n, notes[1], run)
-        : await organize(s, n, await search(store, s, run, n.body.slice(0, 500), true), work, run)
+        : await organize(
+            s,
+            evidence,
+            await search(store, s, run, evidence.body.slice(0, 500), true),
+            work,
+            run,
+          )
   if (p.f === 'wiki' && next !== s && note(next, n.id)?.v !== n.v)
     automatic(next, note(next, n.id)!, work, false)
+  if (p.f === 'organize' && p.notifyCapture)
+    work.push(...completion(next, note(next, n.id)!, 'organized', work))
   if (!enabled(next, p.f) || !(await store.commit(rev, next, work))) throw Error('Version changed')
 }

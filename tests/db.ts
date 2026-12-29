@@ -38,6 +38,15 @@ grant usage on schema auth,storage,extensions to anon,authenticated;
 grant select,insert on storage.objects to authenticated;`)
   for (const file of readdirSync('supabase/migrations').sort())
     await a.query(readFileSync('supabase/migrations/' + file, 'utf8'))
+  const bucket = await a.query(
+    "select public, allowed_mime_types from storage.buckets where id='attachments'",
+  )
+  assert.equal(bucket.rows[0].public, false)
+  assert(bucket.rows[0].allowed_mime_types.includes('text/plain'))
+  assert.equal(
+    (await a.query('select count(*) from prices where vision_max_tokens is not null')).rows[0].count,
+    '0',
+  )
   const o = uid(),
     other = uid(),
     s = seed()
@@ -162,7 +171,23 @@ grant select,insert on storage.objects to authenticated;`)
     v: 1,
     data: { ...backup.notes[1], allow: false },
   })
+  await a.query(
+    "insert into jobs(owner,key,kind,payload) values ($1,'scan','extract',$2),($1,'digest','ai',$3)",
+    [
+      o,
+      { id: backup.notes[1].id, pages: { 1: 'synthetic' } },
+      { ids: [backup.notes[1].id], digest: { parts: ['synthetic'] } },
+    ],
+  )
   assert(await save(hidden, 4, []))
+  assert.equal(
+    (
+      await a.query(
+        "select * from jobs where key in ('scan','digest') and status='cancelled' and payload is null",
+      )
+    ).rowCount,
+    2,
+  )
   assert.equal((await a.query('select * from chunks')).rowCount, 0)
   const initial = await a.query('select count(*) from ledger')
   await a.query('truncate schedule_cards,documents,chunks,changes; update vault set body=null,rev=0')

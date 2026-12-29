@@ -92,6 +92,8 @@ export function prepare(json: Buffer, zip: Buffer) {
   })
   // Restoring an archive is never permission to enable paid or outbound actions.
   s.prefs.ai = s.prefs.delivery = s.prefs.telegram = false
+  delete s.prefs.webExtract
+  delete s.prefs.notifyCapture
   delete s.prompt
   const fingerprint = hash(JSON.stringify([s, ...attachments.map((a) => [a.id, hash(a.bytes)])]))
   return { state: s, projection: projectNotes(s), fingerprint, attachments }

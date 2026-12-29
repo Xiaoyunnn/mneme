@@ -101,6 +101,12 @@ export const settings = z.object({
   blocked: labels,
   ai: flag,
   organize: flag,
+  webExtract: flag.optional(),
+  pdfExtract: flag.optional(),
+  vision: flag.optional(),
+  ocr: flag.optional(),
+  notifyCapture: flag.optional(),
+  organizeManual: flag.optional(),
   index: flag,
   ask: flag,
   cards: flag,
@@ -124,6 +130,19 @@ const capture = z.object({
   language: str,
   files: fileSchema.array(),
 })
+// Derived files have a separate lifecycle from immutable originals.
+const extract = z.object({
+  capture: id,
+  kind: z.enum(['article', 'pdf', 'image']),
+  at: num,
+  file: fileSchema.extend({ mime: z.literal('text/plain') }),
+  url: str.max(4096).optional(),
+  author: str.max(500).optional(),
+  published: str.max(200).optional(),
+  title: str.max(500),
+})
+export type Extract = z.infer<typeof extract>
+export type StoredAsset = Asset | Extract['file']
 const session = z.object({ id, date: str, queue: id.array(), pos: num, extra: flag })
 const suggestion = z.object({
   a: id,
@@ -137,6 +156,7 @@ const suggestion = z.object({
 export const schema = z.object({
   notes: noteSchema.array(),
   captures: capture.array(),
+  extracts: extract.array().optional(),
   cards: cardSchema.array(),
   session: session.optional(),
   events: z.object({ id, session: id, card: id, at: num, rating: num, revision: num, log: str }).array(),
@@ -501,6 +521,7 @@ export function apply(
       check(n && n.v === a.v && n.status === 'trash')
       s.notes = s.notes.filter((m) => m !== n)
       s.captures = s.captures.filter((x) => s.notes.some((m) => m.captures.includes(x.id)))
+      if (s.extracts) s.extracts = s.extracts.filter((x) => s.captures.some((c) => c.id === x.capture))
       s.cards = s.cards.filter((x) => !x.sources.some((y) => y.id === a.id))
       for (const m of s.notes) m.links = m.links.filter((k) => k !== a.id)
       break
@@ -530,7 +551,23 @@ export function apply(
     }
     case 'prefs':
       if (
-        ['ai', 'organize', 'index', 'wiki', 'cards', 'ask', 'feedback', 'blocked', 'telegram'].some(
+        [
+          'ai',
+          'organize',
+          'index',
+          'wiki',
+          'cards',
+          'ask',
+          'feedback',
+          'blocked',
+          'telegram',
+          'webExtract',
+          'pdfExtract',
+          'vision',
+          'ocr',
+          'organizeManual',
+          'notifyCapture',
+        ].some(
           (k) =>
             JSON.stringify(s.prefs[k as keyof Settings]) !== JSON.stringify(a.data[k as keyof Settings]),
         )

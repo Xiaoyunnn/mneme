@@ -22,9 +22,17 @@ const telegramOptions = [
   ['telegram', 'Telegram access'],
   ['delivery', 'Daily delivery'],
 ] as const
+const sourceOptions = [
+  ['webExtract', 'Extract public website articles'],
+  ['pdfExtract', 'Extract PDF text'],
+  ['vision', 'Analyse images with AI'],
+  ['ocr', 'Read scanned PDF pages with AI'],
+  ['notifyCapture', 'Notify me when Telegram captures finish processing'],
+] as const
 const aiOptions = [
   ['ai', 'Enable AI'],
   ['organize', 'Organize new captures'],
+  ['organizeManual', 'Also organize manually written notes'],
   ['wiki', 'Automatic Wiki updates'],
   ['index', 'Semantic indexing'],
   ['ask', 'Ask'],
@@ -47,12 +55,12 @@ export default function Settings() {
     send({ op: 'prefs', data: { ...s.prefs, ...data } })
   }
   function renderPreference([key, label]:
-    (typeof telegramOptions)[number] | (typeof aiOptions)[number]) {
+    (typeof telegramOptions)[number] | (typeof aiOptions)[number] | (typeof sourceOptions)[number]) {
     return (
       <Checkbox
         key={key}
         label={label}
-        checked={p[key]}
+        checked={!!p[key]}
         onChange={(checked) => change({ [key]: checked })}
       />
     )
@@ -117,6 +125,13 @@ export default function Settings() {
       >
         Test delivery
       </SettingsAction>
+      <h2>Source ingestion</h2>
+      <p>
+        For Quick Capture and Telegram. Website extraction visits the first link. Images and scanned
+        pages use your AI budget when Enable AI is on. For scanned pages, also enable PDF text
+        extraction.
+      </p>
+      {sourceOptions.map(renderPreference)}
       <h2>Privacy & AI</h2>
       <CommaListField
         label="Excluded collections"

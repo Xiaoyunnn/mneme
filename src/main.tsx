@@ -41,6 +41,10 @@ import {
   send,
   init,
   upload,
+  processing,
+  finishCapture,
+  type CaptureStatus,
+  api,
   auth,
   logout,
 } from './store'
@@ -130,6 +134,52 @@ function Sidebar({ count }: { count: number }) {
     </aside>
   )
 }
+function CaptureProgress({ id, phase }: CaptureStatus) {
+  useEffect(() => {
+    if (phase !== 'pending') return
+    let active = true,
+      delay = 2000
+    let timer: ReturnType<typeof setTimeout>
+    async function check() {
+      if (document.hidden || !navigator.onLine) {
+        timer = setTimeout(check, 10000)
+        return
+      }
+      try {
+        const next = await api<'pending' | 'failed' | 'complete'>('captureStatus', { id })
+        if (!active) return
+        if (next === 'pending') {
+          delay = Math.min(30000, delay * 2)
+          timer = setTimeout(check, delay)
+        } else {
+          finishCapture(id, next)
+          await sync()
+        }
+      } catch {
+        if (active) finishCapture(id, 'unknown')
+      }
+    }
+    timer = setTimeout(check, delay)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [id, phase])
+  return (
+    <small role="status">
+      {phase === 'pending' ? (
+        'Processing capture…'
+      ) : phase === 'complete' ? (
+        <Link to={'/library/' + id}>View saved note</Link>
+      ) : (
+        <Link to="/settings">
+          {phase === 'failed' ? 'Processing failed · Retry in Settings' : 'Check processing in Settings'}
+        </Link>
+      )}
+    </small>
+  )
+}
+
 function Capture() {
   const [body, set] = useState(() => sessionStorage.getItem('draft:' + owner) || ''),
     [file, attach] = useState<File>(),
@@ -173,6 +223,9 @@ function Capture() {
           <ArrowUp />
         </button>
       </form>
+      {processing && s.notes.some((n) => n.id === processing?.id && active(n)) && (
+        <CaptureProgress {...processing} />
+      )}
       {file && <button onClick={() => attach(undefined)}>Remove {file.name}</button>}
     </>
   )

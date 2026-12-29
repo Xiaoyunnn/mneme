@@ -10,12 +10,24 @@ import {
   grades,
   previews,
   allowed,
+  related,
+  eligible,
+  fileSchema,
+  type Asset,
   type State,
 } from '../shared/core'
-import { change, zone, production, automatic, env, hash, enabled, type Store, type Work } from './db'
+import { change, zone, production, env, hash, enabled, type Store, type Work } from './db'
 import { ask, evaluate } from './ai'
+import { planCapture } from './ingest'
+import { matchesImage } from './extract/image'
 import { meter } from './meter'
 type Update = Context['update']
+const extensions: Record<Asset['mime'], string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'application/pdf': '.pdf',
+}
 export function valid(u: Update, secret: string) {
   const m = u?.message,
     cb = u?.callback_query,
@@ -40,27 +52,26 @@ export function receive(s: State, u: Update, work: Work[], bot: string) {
   const key = 'tg:' + bot + ':' + u.update_id
   const id = uid(),
     photo = m?.photo?.at(-1),
-    pdf = m?.document?.mime_type === 'application/pdf' ? m.document : undefined
-  const file = photo || pdf
+    mime = photo ? 'image/jpeg' : fileSchema.shape.mime.safeParse(m?.document?.mime_type).data
+  const file = photo || m?.document
   const reply = m?.reply_to_message?.message_id
   const answer =
     !!reply &&
     s.prompt?.message === reply &&
     s.prompt.session === s.session?.id &&
     s.prompt.card === current(s)?.id
-  const capture = m && (!m.document || pdf) && !answer && (!cmd || cmd === 'save') && (content || file)
-  const payload = {
+  const capture = m && (!m.document || mime) && !answer && (!cmd || cmd === 'save') && (content || file)
+  const payload: Payload = {
     id,
     cmd: answer ? 'answer' : capture ? 'saved' : cmd || 'help',
     text: content.replace(/^\/\w+(?:@\w+)?\s*/, ''),
     callback: u.callback_query?.data,
     reply,
-    file: file
-      ? { ref: file.file_id, mime: photo ? 'image/jpeg' : 'application/pdf', size: file.file_size }
-      : undefined,
+    file: file && mime ? { ref: file.file_id, mime, size: file.file_size } : undefined,
     epoch: s.epoch,
   }
-  work.push({ key, kind: 'telegram', payload: { ...payload, text: capture ? '' : payload.text } })
+  const receipt: Payload = { ...payload, text: capture ? '' : payload.text }
+  work.push({ key, kind: 'telegram', payload: receipt })
   if (!capture) return s
   const data = draft(payload.text)
   const next = change(s, {
@@ -72,7 +83,7 @@ export function receive(s: State, u: Update, work: Work[], bot: string) {
     created: m.date * 1000,
     source: m.forward_origin ? 'Telegram · forwarded' : 'Telegram',
   })
-  if (!file) automatic(next, note(next, id)!, work, true)
+  if (!file) receipt.processing = planCapture(next, note(next, id)!, work, true)
   return next
 }
 export function due(s: State, now: number, tz = zone) {
@@ -94,8 +105,13 @@ export type Payload = {
   text: string
   callback?: string
   reply?: number
-  file?: { ref: string; size: number; mime: 'image/jpeg' | 'application/pdf' }
+  file?: { ref: string; size?: number; mime: Asset['mime'] }
   epoch: number
+  processing?: boolean
+  after?: string[]
+  partial?: boolean
+  stage?: 'extracted' | 'organized' | 'failed'
+  v?: number
   date?: string
 }
 const link = (path = '') => env.APP_URL + path
@@ -122,6 +138,7 @@ export async function deliver(
   p: Payload,
   api: Pick<Api, 'sendMessage' | 'getFile'>,
   chat: string,
+  download: typeof fetch = fetch,
 ) {
   let { s, rev } = await store.read()
   if (!s.prefs.telegram || (p.date && (!s.prefs.delivery || p.date !== day(Date.now(), zone)))) return
@@ -134,53 +151,93 @@ export async function deliver(
     })
   }
   const open = (id: string) => new InlineKeyboard().url('Open note', link('/library/' + id))
+  if (p.stage) {
+    const n = note(s, p.id)
+    if (
+      !s.prefs.notifyCapture ||
+      p.epoch !== s.epoch ||
+      !allowed(s, n) ||
+      n.v !== p.v ||
+      !s.captures.some((c) => c.id === n.id && c.source.startsWith('Telegram'))
+    )
+      return
+    const status =
+      p.stage === 'failed'
+        ? 'Processing failed. Original saved. Retry in Settings.'
+        : p.stage === 'organized'
+          ? 'Note organized'
+          : 'Source extracted'
+    const links = related(s, n).filter((other) => allowed(s, other)).length
+    const cards = s.cards.filter(
+      (c) => eligible(s, c) && c.sources.some((ref) => ref.id === n.id),
+    ).length
+    return say(
+      [
+        status,
+        n.title,
+        n.folder + ' · ' + n.type,
+        p.stage !== 'failed' && links + ' related notes · ' + cards + ' review cards',
+        p.partial && 'Some follow-up jobs failed. Check Settings.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      open(n.id),
+    )
+  }
   if (p.cmd === 'saved') {
     const n = note(s, p.id)
-    if (!n) return
-    if (p.file) {
+    if (!n || n.status !== 'active') return
+    let processing = p.processing
+    if (p.file && !n.files.some((x) => x.id === p.id)) {
       const f = p.file
-      if (!f.size || f.size > 4000000) return say('Saved text. File exceeds the 4 MB limit.')
+      if (f.size && f.size > 4000000) return say('Saved text. File exceeds the 4 MB limit.')
       const remote = await api.getFile(f.ref)
       if (!remote.file_path || !remote.file_size || remote.file_size > 4000000)
         return say('File unavailable.')
-      const res = await fetch(
+      const res = await download(
         'https://api.telegram.org/file/bot' + env.TELEGRAM_BOT_TOKEN + '/' + remote.file_path,
         { redirect: 'error', signal: AbortSignal.timeout(10000) },
       )
       if (!res.ok) throw Error('Download failed')
       const bytes = Buffer.from(await res.arrayBuffer())
       if (
-        bytes.length > 4000000 ||
-        (f.mime === 'image/jpeg'
-          ? bytes.readUInt16BE() !== 65496
-          : bytes.toString('ascii', 0, 5) !== '%PDF-')
+        bytes.length !== remote.file_size ||
+        (f.mime === 'application/pdf'
+          ? !bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))
+          : !matchesImage(bytes, f.mime))
       )
         return say('Unsupported file.')
       const file = {
         id: p.id,
-        name: p.id + (f.mime === 'image/jpeg' ? '.jpg' : '.pdf'),
+        name: p.id + extensions[f.mime],
         size: bytes.length,
         mime: f.mime,
       }
       const { error } = await store.db.storage
         .from('attachments')
-        .upload(store.o + '/' + file.id, bytes, { contentType: file.mime, upsert: true })
-      if (error) throw Error('Storage unavailable')
-      if (!n.files.some((x) => x.id === file.id)) {
-        s = change(
-          s,
-          { op: 'save', id: n.id, v: n.v, data: { ...n, files: [...n.files, file] } },
-          uid(),
-          'Telegram',
-        )
-        s.captures.find((x) => x.id === n.id)!.files = [...n.files, file]
-        const work: Work[] = []
-        automatic(s, note(s, n.id)!, work, true)
-        if (!(await store.commit(rev, s, work))) throw Error('Conflict')
-        rev++
+        .upload(store.o + '/' + file.id, bytes, { contentType: file.mime, upsert: false })
+      if (error) {
+        // Retry after a lost commit response without replacing the original bytes.
+        const { data } = await store.db.storage.from('attachments').download(store.o + '/' + file.id)
+        if (!data || !bytes.equals(Buffer.from(await data.arrayBuffer())))
+          throw Error('Storage unavailable')
       }
+      s = change(
+        s,
+        { op: 'save', id: n.id, v: n.v, data: { ...n, files: [...n.files, file] } },
+        uid(),
+        'Telegram',
+      )
+      s.captures.find((x) => x.id === n.id)!.files = [file]
+      const work: Work[] = []
+      if (n.v === 1 && p.epoch === s.epoch) processing = planCapture(s, note(s, n.id)!, work, true)
+      if (!(await store.commit(rev, s, work))) throw Error('Conflict')
+      rev++
     }
-    return say('Saved' + (p.file ? ' with attachment' : ''), open(n.id))
+    return say(
+      'Saved' + (p.file ? ' with attachment' : '') + (processing ? ' · Processing queued' : ''),
+      open(n.id),
+    )
   }
   if (p.cmd === 'ask' && !p.text) return say('Use /ask followed by a question.')
   if (p.cmd === 'ask') {
@@ -254,7 +311,7 @@ export async function deliver(
   }
   if (!p.callback && p.cmd && !['review', 'answer'].includes(p.cmd))
     return say(
-      'Send text, a link, a photo or a PDF up to 4 MB. Commands: /save /ask /review /random /open /undo /help',
+      'Send text, a link, a photo or a PNG, JPEG, WebP or PDF file up to 4 MB. Commands: /save /ask /review /random /open /undo /help',
     )
   if (
     p.cmd === 'answer' &&

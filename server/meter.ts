@@ -6,10 +6,12 @@ export const routes = {
   light: env.AI_MODEL_LIGHT || 'gpt-6-luna',
   standard: env.AI_MODEL_DEFAULT || 'gpt-6.1-terra',
   advanced: env.AI_MODEL_REASONING || 'gpt-6.2-sol',
+  vision: env.AI_MODEL_VISION || '',
   embed: env.AI_EMBEDDING_MODEL || 'text-embedding-3-small',
 }
 export function route(f: Feature, type?: Kind, cross = false, advanced = false) {
   if (advanced && (f === 'ask' || type === 'Transfer')) return routes.advanced
+  if (f === 'vision' || f === 'ocr') return routes.vision
   if (f === 'index') return routes.embed
   if (f === 'organize' || (f === 'cards' && !cross && (type === 'Recall' || type === 'Recognition')))
     return routes.light
@@ -20,7 +22,21 @@ export const limits = {
   daily: Number(env.AI_DAILY_BUDGET_USD || 1),
   attempts: Number(env.AI_MAX_DAILY_REQUESTS || 100),
 }
-const maximum = { organize: 2304, wiki: 1450, ask: 1152, cards: 1000, feedback: 650, index: 0 }
+const visualInput = z.object({
+  caption: z.string().max(4000),
+  mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  bytes: z.instanceof(Buffer).refine((b) => b.length > 0 && b.length <= 4_000_000),
+})
+const maximum = {
+  vision: 3000,
+  ocr: 4096,
+  organize: 2304,
+  wiki: 1450,
+  ask: 1152,
+  cards: 1000,
+  feedback: 650,
+  index: 0,
+}
 export type Price = { input: number; output: number; cached: number; version: string; model: string }
 type Result = { value: unknown; i: number; c: number; u: number; r: number }
 export type Provider = (request: object, embedding: boolean) => Promise<Result>
@@ -59,6 +75,9 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
     embedding = false,
   ): Promise<T> {
     if (!enabled(s, feature) || !Object.values(routes).includes(model)) throw Error('AI disabled')
+    const image = feature === 'vision' || feature === 'ocr' ? visualInput.parse(content) : undefined
+    if (image && (embedding || !routes.vision || model !== routes.vision))
+      throw Error('Vision model unavailable')
     const cap = embedding ? 0 : maximum[feature]
     const body = embedding
       ? { model, input: content, dimensions: 1536 }
@@ -67,7 +86,21 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
           max_completion_tokens: cap,
           messages: [
             { role: 'system', content: await instructionsFor(feature) },
-            { role: 'user', content: JSON.stringify(content) },
+            {
+              role: 'user',
+              content: image
+                ? [
+                    { type: 'text', text: JSON.stringify({ caption: image.caption }) },
+                    {
+                      type: 'image_url',
+                      image_url: {
+                        url: 'data:' + image.mime + ';base64,' + image.bytes.toString('base64'),
+                        detail: 'high',
+                      },
+                    },
+                  ]
+                : JSON.stringify(content),
+            },
           ],
           response_format: {
             type: 'json_schema',
@@ -75,10 +108,9 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
           },
         }
     const serial = JSON.stringify(body)
-    if (
-      Buffer.byteLength(serial) > 28500 ||
-      (typeof content === 'string' && Buffer.byteLength(content) > 8000)
-    )
+    // The provider meters visual input as tokens, not the bytes of the base64 transport.
+    const textBytes = Buffer.byteLength(serial) - (image ? 4 * Math.ceil(image.bytes.length / 3) : 0)
+    if (textBytes > 28500 || (typeof content === 'string' && Buffer.byteLength(content) > 8000))
       throw Error('Context limit')
     const { data: p } = await store.db
       .from('prices')
@@ -90,6 +122,12 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
       .single()
     if (!p?.verified || (!embedding && !p.output) || !Number.isSafeInteger(p.input))
       throw Error('Verify model pricing')
+    if (image && (!Number.isSafeInteger(p.vision_max_tokens) || p.vision_max_tokens <= 0))
+      throw Error('Verify vision pricing')
+    const reservation = image
+      ? (textBytes + 512 + p.vision_max_tokens) * p.input + cap * p.output
+      : bound(body, p, cap)
+    if (!Number.isSafeInteger(reservation)) throw Error('Verify model pricing')
     const key = hash('v1' + feature + serial + ':' + rev),
       o = store.o
     const cached = await store.db
@@ -114,7 +152,7 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
         f: feature,
         ver: p.version,
         attempt_no: attempt,
-        bound: bound(body, p, cap),
+        bound: reservation,
         monthly: Math.floor(limits.monthly * 1e9),
         daily: Math.floor(limits.daily * 1e9),
         attempts: limits.attempts,

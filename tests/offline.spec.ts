@@ -9,6 +9,17 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   let offline = false
   const owner = uid()
   let s = dispatch(seed(), { op: 'start', extra: false, id: uid() })
+  const file = { id: uid(), name: 'article.txt', size: 14, mime: 'text/plain' } as const
+  const source = s.notes[0]
+  s.extracts = [
+    { capture: source.id, kind: 'article', title: 'Synthetic article', file, at: Date.now() },
+  ]
+  await p.route('**/storage/v1/object/**/' + file.id, (route) =>
+    route.fulfill({
+      contentType: 'text/plain',
+      body: 'Synthetic text',
+    }),
+  )
   await p.addInitScript(
     ({ owner }) => {
       localStorage.setItem(
@@ -52,23 +63,38 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
           ],
         },
       })
+    if (action === 'captureStatus') return route.fulfill({ json: 'complete' })
     if (action !== 'sync') models++
     try {
       if (data) s = apply(s, data)
-      return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+      return route.fulfill({
+        json: { state: s, zone: 'Asia/Singapore', queued: data?.action?.data?.body === 'Quick test' },
+      })
     } catch {
       return route.fulfill({ status: 409, json: { error: 'Conflict' } })
     }
   })
   await p.goto('http://127.0.0.1:5175/')
   await expect(p.getByText('Resume review')).toBeVisible()
-  const initialScripts = await p.locator('script[src],link[rel="modulepreload"]').evaluateAll((nodes) =>
-    nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')),
+  await p.getByLabel('Capture a thought').fill('Quick test')
+  await p.getByLabel('Send').click()
+  await expect(p.getByText('Processing capture…')).toBeVisible()
+  await expect(p.getByRole('link', { name: 'View saved note' })).toBeVisible()
+  const initialScripts = await p
+    .locator('script[src],link[rel="modulepreload"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')))
+  expect(initialScripts.join(' ')).not.toMatch(
+    /assets\/(markdown|portable|archive|library|settings|ask)-/,
   )
-  expect(initialScripts.join(' ')).not.toMatch(/assets\/(markdown|portable|archive|library|settings|ask)-/)
   await p.evaluate(async () => {
     await navigator.serviceWorker.ready
   })
+  await p.goto('http://127.0.0.1:5175/library/' + source.id + '?source')
+  const dialog = p.getByRole('dialog')
+  await expect(dialog.getByText('Synthetic article')).toBeVisible()
+  await dialog.getByText('Read extracted text').click()
+  await expect(dialog.getByText('Synthetic text')).toBeVisible()
+  await expect(dialog.getByText('Download extracted text')).toHaveAttribute('download', file.name)
   await p.goto('http://127.0.0.1:5175/settings')
   await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
   await expect(p.locator('.settings.stack')).toHaveCSS('gap', '8px')

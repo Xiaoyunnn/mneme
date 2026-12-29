@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { assets, inspect, mime, pack } from '../shared/portable'
 import { schema, uid, type Asset } from '../shared/core'
-import { state as s, send, demo, download, upload, api, sync, restoreDemo } from './store'
+import { state as s, send, demo, download, upload, storeFile, api, sync, restoreDemo } from './store'
 
 export function previewVault(bytes: ArrayBuffer) {
   return inspect(new Uint8Array(bytes), s)
@@ -52,6 +52,8 @@ export async function restoreVault(contents: string, zip: File) {
   const json = JSON.parse(contents)
   if (json.version !== 1) throw Error('Unsupported format')
   const next = schema.parse(json.state)
+  delete next.prefs.webExtract
+  delete next.prefs.notifyCapture
   let size = 0
   const files = unzipSync(new Uint8Array(await zip.arrayBuffer()), {
     filter: (f) => {
@@ -62,7 +64,9 @@ export async function restoreVault(contents: string, zip: File) {
   for (const a of assets(next)) {
     const bytes = files['.mneme/' + a.id]
     if (!bytes || bytes.length !== a.size) throw Error('Missing attachment ' + a.name)
-    await upload(new File([new Uint8Array(bytes)], a.name, { type: a.mime }), a.name, a.id)
+    const file = new File([new Uint8Array(bytes)], a.name, { type: a.mime })
+    if (a.mime === 'text/plain') await storeFile(a.id, file)
+    else await upload(file, a.name, a.id)
   }
   if (demo) await restoreDemo(next)
   else {

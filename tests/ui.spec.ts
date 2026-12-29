@@ -392,6 +392,29 @@ test('Daily cards and Delivery time share a row and save independently', async (
   await expect(cards).toHaveValue('7')
   await expect(time).toHaveValue('09:30')
 })
+test('Source ingestion is opt-in and persists each preference independently', async ({ page: p }) => {
+  await p.goto('/settings')
+  const labels = [
+    'Extract public website articles',
+    'Extract PDF text',
+    'Analyse images with AI',
+    'Read scanned PDF pages with AI',
+    'Notify me when Telegram captures finish processing',
+    'Also organize manually written notes',
+  ]
+  const field = (name: string) => p.getByRole('checkbox', { name, exact: true })
+  for (const label of labels) await expect(field(label)).not.toBeChecked()
+  for (const label of labels.slice(0, 2)) {
+    await field(label).click()
+    await expect(field(label)).toBeChecked()
+  }
+  await p.reload()
+  for (const label of labels.slice(0, 2)) await expect(field(label)).toBeChecked()
+  for (const label of [...labels.slice(2), 'Enable AI', 'Telegram access'])
+    await expect(field(label)).not.toBeChecked()
+  await p.setViewportSize({ width: 320, height: 844 })
+  expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
 test('Settings saves exclusions on blur and keeps preferences independent', async ({ page: p }) => {
   await p.goto('/settings')
   const excluded = p.getByLabel('Excluded collections')

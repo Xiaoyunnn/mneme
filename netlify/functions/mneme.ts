@@ -4,17 +4,8 @@ import { z } from 'zod'
 import { uid, allowed, envelope, note, schema, active } from '../../shared/core'
 import { ask, evaluate, search } from '../../server/ai'
 import { meter, limits, routes } from '../../server/meter'
-import {
-  automatic,
-  connection,
-  change,
-  env,
-  hash,
-  job,
-  zone,
-  production,
-  enqueue,
-} from '../../server/db'
+import { connection, change, env, hash, job, zone, production, enqueue } from '../../server/db'
+import { afterWebSave, eligibleExtraction, type Extraction } from '../../server/ingest'
 import { drain } from '../../server/jobs'
 const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { 'cache-control': 'private,no-store' } })
@@ -45,7 +36,8 @@ export default async function handler(req: Request) {
         let queued = false
         const state = await store.mutate((latest, work) => {
           const next = change(latest, a, key)
-          if (next !== latest && a.op === 'save') automatic(next, note(next, a.id)!, work, !a.v)
+          if (next !== latest && a.op === 'save')
+            afterWebSave(next, note(next, a.id)!, work, a.source, !a.v)
           if (next !== latest && a.op === 'delete') {
             const keep = new Set(assets(next).map((x) => x.id))
             const removed = assets(latest)
@@ -57,7 +49,7 @@ export default async function handler(req: Request) {
           return next
         })
         if (queued) await wake()
-        return json({ state, zone })
+        return json({ state, zone, queued })
       } catch (e) {
         if (/Conflict|advanced|source|policy/.test((e as Error).message))
           return json({ error: 'Conflict' }, 409)
@@ -69,6 +61,8 @@ export default async function handler(req: Request) {
       if (s.notes.length || s.events.length || s.captures.length)
         return json({ error: 'Restore requires an empty library' }, 409)
       next.prefs.ai = next.prefs.delivery = next.prefs.telegram = false
+      delete next.prefs.webExtract
+      delete next.prefs.notifyCapture
       delete next.prompt
       next.epoch = s.epoch + 1
       if (!(await store.commit(rev, next))) return json({ error: 'Conflict' }, 409)
@@ -113,23 +107,56 @@ export default async function handler(req: Request) {
       return json(true)
     }
     if (action === 'retry') {
-      const { error } = await db
+      const key = z.string().parse(data.key)
+      const { data: failed, error: lookupError } = await db
         .from('jobs')
-        .update({ tries: 0, status: 'ready', lease: new Date().toISOString() })
+        .select('payload,kind')
         .eq('owner', o)
         .eq('status', 'failed')
-        .eq('key', z.string().parse(data.key))
+        .eq('key', key)
+        .maybeSingle()
+      if (lookupError || !failed?.payload) return json({ error: 'Job unavailable' }, 409)
+      const payload = failed.payload
+      if (failed.kind === 'extract') {
+        const task = payload as Extraction
+        if (task.epoch !== s.epoch) {
+          delete task.pages
+          task.epoch = s.epoch
+        }
+        if (!eligibleExtraction(s, task))
+          return json({ error: 'Check the source version and extraction settings.' }, 409)
+      }
+      const { error } = await db
+        .from('jobs')
+        .update({ payload, tries: 0, error: null, status: 'ready', lease: new Date().toISOString() })
+        .eq('owner', o)
+        .eq('status', 'failed')
+        .eq('key', key)
       if (error) throw Error()
+      await wake()
       return json(true)
+    }
+    const activeJobs = () =>
+      db
+        .from('jobs')
+        .select(
+          'status,key,kind,error,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0',
+        )
+        .eq('owner', o)
+        .in('status', ['failed', 'ready', 'running'])
+    if (action === 'captureStatus') {
+      const id = z.uuid().parse(data.id)
+      const { data: jobs, error } = await activeJobs().in('kind', ['ai', 'extract'])
+      if (error) throw Error()
+      const current = jobs.filter((j) => j.source === id || j.target === id)
+      return json(
+        current.some((j) => j.status !== 'failed') ? 'pending' : current.length ? 'failed' : 'complete',
+      )
     }
     if (action === 'usage') {
       const [{ data: prices, error }, { data: jobs, error: failure }] = await Promise.all([
         db.from('prices').select('*'),
-        db
-          .from('jobs')
-          .select('status,key,kind,error')
-          .eq('owner', o)
-          .in('status', ['failed', 'ready', 'running']),
+        activeJobs(),
       ])
       if (error || failure) throw Error()
       const rows = []
