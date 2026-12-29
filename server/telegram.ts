@@ -311,7 +311,17 @@ export async function deliver(
   }
   if (!p.callback && p.cmd && !['review', 'answer'].includes(p.cmd))
     return say(
-      'Send text, a link, a photo or a PNG, JPEG, WebP or PDF file up to 4 MB. Commands: /save /ask /review /random /open /undo /help',
+      [
+        'Send text, a link or a photo to save it automatically. PNG, JPEG, WebP and PDF files up to 4 MB are also supported.',
+        '',
+        '/save <text> — Save the text as a new note.',
+        '/ask <question> — Search your notes for an answer.',
+        '/review — Start or resume a flashcard review.',
+        '/random — Rediscover a random note.',
+        '/open — Preview the first available note, or use /open <note-id> for a specific note.',
+        '/undo — Confirm before moving your latest unchanged Telegram capture to Trash.',
+        '/help — Show this guide.',
+      ].join('\n'),
     )
   if (
     p.cmd === 'answer' &&
