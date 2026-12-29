@@ -29,6 +29,10 @@ Use **Settings → Source ingestion** to opt in for new Quick Capture and Telegr
 
 The web app shows progress for the latest queued Quick Capture on Today. For other jobs see **Settings → AI usage** and refresh or retry. The first 6,000 bytes of text are available in the note before optional organization. **Original captures → Read extracted text** opens the full private extraction. Text is capped at 350,000 bytes, and website downloads at 2 MB. Unsupported or oversized sources leave the saved original intact. Back up both the Markdown ZIP and JSON to preserve the text files and their references. The local demo saves settings and notes only. See [production setup](DEPLOYMENT.md#source-ingestion) for worker and model configuration.
 
+## Permanent deletion
+
+Deleting a note or collection requires confirmation and cannot be undone. Collection deletion includes subcollections and their notes, including archived notes and earlier Trash entries in those collections. Mneme removes affected review cards, review history and links. Incoming wiki links become plain text. Files still used by other notes are retained. Unused files are queued for cleanup after sync. Previously exported backups remain unchanged.
+
 ## Telegram commands
 
 Enable **Settings → Review & Telegram → Telegram access** and use the owner's private chat with the [configured bot](DEPLOYMENT.md#telegram-and-scheduled-work). Send a command as a new message. A direct reply to the current review question counts as an answer, even if you type a command.
@@ -41,7 +45,7 @@ Enable **Settings → Review & Telegram → Telegram access** and use the owner'
 | `/review` | Starts or resumes a review. Reply to the question or tap **Show answer**, then rate your recall. |
 | `/random` | Shows a random eligible note with a link to open it. |
 | `/open` | Shows the first eligible note. Use `/open <note-id>` for a specific note, copying the ID from its Library URL. |
-| `/undo` | Asks for confirmation before moving the latest eligible, unchanged Telegram capture to Trash. Edited or automatically revised captures are skipped. |
+| `/undo` | Asks for confirmation before permanently deleting the latest eligible, unchanged Telegram capture. Edited or automatically revised captures are skipped. |
 
 ### If the bot stays silent
 

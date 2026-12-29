@@ -158,6 +158,12 @@ export function assets(s: State) {
     ).values(),
   ]
 }
+export function removedAssets(before: State, after: State) {
+  const keep = new Set(assets(after).map((file) => file.id))
+  return assets(before)
+    .map((file) => file.id)
+    .filter((id) => !keep.has(id))
+}
 export async function pack(s: State, download: (a: StoredAsset) => Promise<Blob>) {
   const files: Record<string, Uint8Array> = Object.create(null)
   for (const n of s.notes.filter(active)) {

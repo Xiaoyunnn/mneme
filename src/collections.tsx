@@ -251,13 +251,14 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
       >
         {deleting ? (
           <p>
-            Delete <strong>{from}</strong>{nested && ' and its subcollections'}?{' '}
+            Permanently delete <strong>{from}</strong>{nested && ' and its subcollections'}?{' '}
             {count > 0 && (
               <>
-                {count} {count === 1 ? 'note will move' : 'notes will move'} to Trash.
-                You can restore {count === 1 ? 'it' : 'them'} from there.
+                This will delete {count} {count === 1 ? 'note' : 'notes'}, including their version
+                history, links and review cards.{' '}
               </>
             )}
+            This cannot be undone.
           </p>
         ) : (
           <label>

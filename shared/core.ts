@@ -226,6 +226,7 @@ export const operation = z.discriminatedUnion('op', [
     from: str.min(1).max(300).nullable(),
     to: str.trim().min(1).max(300).nullable(),
     versions: z.record(id, num).optional(),
+    permanent: z.literal(true).optional(),
   }),
   z.object({ op: z.literal('pin'), id, value: flag }),
   z.object({
@@ -255,9 +256,9 @@ export function collectionNames(s: State) {
 }
 export const inCollection = (name: string, root: string) => name === root || name.startsWith(root + '/')
 export function collectionDeletion(s: State, from: string) {
-  const members = s.notes.filter((n) => n.status !== 'trash' && inCollection(n.folder, from))
+  const members = s.notes.filter((n) => inCollection(n.folder, from))
   const versions = Object.fromEntries(members.map((n) => [n.id, n.v]))
-  return { op: 'collection', from, to: null, versions } as const
+  return { op: 'collection', from, to: null, versions, permanent: true } as const
 }
 const excluded = (blocked: string[], folder: string) => blocked.some((f) => inCollection(folder, f))
 const shareable = (s: State, n: Note) =>
@@ -290,8 +291,10 @@ export const searchText = (n: Draft) => [n.title, ...n.aliases, ...n.tags, n.bod
 export const matches = (n: Draft, q: string) => normalize(searchText(n)).includes(normalize(q))
 export function resolve(s: State, name: string) {
   const key = normalize(name.split(/[|#]/)[0].replace(/\.md$/i, ''))
-  const candidates = s.notes.filter((n) =>
-    [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some((t) => t && normalize(t) === key),
+  const candidates = s.notes.filter(
+    (n) =>
+      n.status !== 'trash' &&
+      [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some((t) => t && normalize(t) === key),
   )
   let n = candidates.length === 1 ? candidates[0] : undefined
   for (let i = 0; n?.merged && i < s.notes.length; i++) n = note(s, n.merged)
@@ -388,7 +391,55 @@ function revise(n: Note, data: Draft, author: string, now: number, refs = n.capt
   if (n.title && n.title !== data.title && !aliases.includes(n.title)) aliases.push(n.title)
   Object.assign(n, draftSchema.parse(data), { author, at: now, v: n.v + 1, captures: refs, aliases })
 }
-// A null source creates a collection. A null destination trashes its contents.
+// Resolve links before removing the targets. Keep the visible label, including
+// aliases, without carrying a link over to a future note with the same name.
+function removeNotes(s: State, ids: Set<string>, author: string, now: number) {
+  if (!ids.size) return
+  const remaining = s.notes.filter((n) => !ids.has(n.id))
+  const retained = new Set<string>()
+  for (const n of remaining) {
+    const body = n.body.replace(
+      /(```[\s\S]*?```|`[^`\n]*`)|(?<!!)\[\[([^\]]+)\]\]/g,
+      (original, code, name: string) => {
+        if (code) return original
+        const target = resolve(s, name)
+        if (!target || !ids.has(target.id)) return original
+        const [title, alias] = name.split('|')
+        return alias || title
+      },
+    )
+    const captures = n.captures.filter((id) => !ids.has(id))
+    if (body !== n.body || captures.length !== n.captures.length) {
+      const allow = n.allow && (captures.length === n.captures.length || allowed(s, n))
+      revise(n, { ...n, body, allow }, author, now, captures)
+    }
+    n.links = n.links.filter((id) => !ids.has(id))
+    if (n.merged && ids.has(n.merged)) delete n.merged
+    for (const v of n.history) v.captures = v.captures.filter((id) => !ids.has(id))
+    for (const id of captures) retained.add(id)
+  }
+  s.notes = remaining
+  s.captures = s.captures.filter((x) => retained.has(x.id))
+  if (s.extracts) s.extracts = s.extracts.filter((x) => retained.has(x.capture))
+  s.dismissed = s.dismissed.filter((pair) => !pair.split(',').some((id) => ids.has(id)))
+  if (ids.has(s.last)) s.last = ''
+
+  const deletedCards = new Set<string>()
+  s.cards = s.cards.filter((card) => {
+    if (!card.sources.some((source) => ids.has(source.id))) return true
+    deletedCards.add(card.id)
+    return false
+  })
+  s.events = s.events.filter((event) => !deletedCards.has(event.card))
+  if (s.prompt && deletedCards.has(s.prompt.card)) delete s.prompt
+  const r = s.session
+  if (r) {
+    r.pos -= r.queue.slice(0, r.pos).filter((id) => deletedCards.has(id)).length
+    r.queue = r.queue.filter((id) => !deletedCards.has(id))
+  }
+}
+
+// A null source creates a collection. Permanent removal requires explicit confirmation.
 export function collectionProblem(s: State, from: string | null, to: string | null) {
   const names = collectionNames(s)
   if (from === 'Inbox') return 'Inbox is the default collection.'
@@ -475,22 +526,30 @@ export function apply(
         break
       }
       if (to === null) {
-        // Reject stale offline requests and older clients that promised to keep the notes.
+        // A queued operation from an older client only promised a move to Trash.
         const current = collectionDeletion(s, from).versions
         const expected = a.versions
         check(
-          expected && Object.keys(current).length === Object.keys(expected).length &&
+          a.permanent &&
+            expected &&
+            Object.keys(current).length === Object.keys(expected).length &&
             Object.entries(current).every(([id, v]) => expected[id] === v),
           'Conflict – review the collection before deleting it.',
         )
+        // Check merged-source permissions before removing the collection exclusions.
+        removeNotes(s, new Set(Object.keys(current)), author, now)
+        const outside = (folder: string) => !inCollection(folder, from)
+        s.prefs.folders = s.prefs.folders.filter(outside)
+        const blocked = s.prefs.blocked.filter(outside)
+        if (blocked.length !== s.prefs.blocked.length) s.epoch++
+        s.prefs.blocked = blocked
+        break
       }
-      const move = (f: string) => (to && inCollection(f, from) ? to + f.slice(from.length) : f)
-      s.prefs.folders = to
-        ? s.prefs.folders.map(move)
-        : s.prefs.folders.filter((f) => !inCollection(f, from))
+      const move = (f: string) => (inCollection(f, from) ? to + f.slice(from.length) : f)
+      s.prefs.folders = s.prefs.folders.map(move)
       const before = s.prefs.blocked
-      const blocked = to ? before.map(move) : before.filter((f) => !inCollection(f, from))
-      if (to && excluded(before, from) && !excluded(blocked, to)) blocked.push(to)
+      const blocked = before.map(move)
+      if (excluded(before, from) && !excluded(blocked, to)) blocked.push(to)
       s.prefs.blocked = labels.parse([...new Set(blocked)])
       if (JSON.stringify(before) !== JSON.stringify(s.prefs.blocked)) s.epoch++
       for (const m of s.notes) {
@@ -498,9 +557,7 @@ export function apply(
         const folder = move(m.folder)
         // Moving out of an excluded folder must never make its notes public to AI.
         const allow = m.allow && (!excluded(before, m.folder) || excluded(s.prefs.blocked, folder))
-        if (!to && m.status === 'trash' && allow === m.allow) continue
         revise(m, { ...m, folder, allow }, author, now)
-        if (!to) m.status = 'trash'
       }
       break
     }
@@ -509,6 +566,7 @@ export function apply(
       n.pin = a.value
       break
     case 'random':
+      check(n && active(n))
       s.last = a.id
       break
     case 'status':
@@ -518,12 +576,8 @@ export function apply(
       if (a.status === 'active') delete n.merged
       break
     case 'delete':
-      check(n && n.v === a.v && n.status === 'trash')
-      s.notes = s.notes.filter((m) => m !== n)
-      s.captures = s.captures.filter((x) => s.notes.some((m) => m.captures.includes(x.id)))
-      if (s.extracts) s.extracts = s.extracts.filter((x) => s.captures.some((c) => c.id === x.capture))
-      s.cards = s.cards.filter((x) => !x.sources.some((y) => y.id === a.id))
-      for (const m of s.notes) m.links = m.links.filter((k) => k !== a.id)
+      check(n && n.v === a.v)
+      removeNotes(s, new Set([n.id]), author, now)
       break
     case 'relate': {
       const m = note(s, a.target)

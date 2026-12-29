@@ -171,6 +171,14 @@ test('Telegram transport shares the session, supports reply, no automatic grade 
   await deliver(store, { ...payload, cmd: 'random' }, api, '7')
   assert.notEqual(first, s.last)
   assert.equal(JSON.stringify([s.shown, s.events, s.cards]), before)
+  const capture = s.notes[0]
+  await deliver(store, { ...payload, cmd: 'undo' }, api, '7')
+  assert.match(messages.at(-1)!, /Permanently delete/)
+  await deliver(store, { ...payload, cmd: 'help', callback: 'undo:' + capture.id }, api, '7')
+  assert(s.notes.some(n => n.id === capture.id))
+  await deliver(store, { ...payload, cmd: 'help', callback: 'delete:' + capture.id }, api, '7')
+  assert(!s.notes.some(n => n.id === capture.id))
+  assert(!s.cards.some(c => c.sources.some(source => source.id === capture.id)))
   s = empty()
   s.prefs.telegram = s.prefs.delivery = true
   const count = messages.length

@@ -18,6 +18,7 @@ import {
 } from '../shared/core'
 import { change, zone, production, env, hash, enabled, type Store, type Work } from './db'
 import { ask, evaluate } from './ai'
+import { removedAssets } from '../shared/portable'
 import { planCapture } from './ingest'
 import { matchesImage } from './extract/image'
 import { meter } from './meter'
@@ -275,20 +276,26 @@ export async function deliver(
     )
     return n
       ? say(
-          'Move the latest unchanged capture to trash?',
-          new InlineKeyboard().text('Confirm', 'undo:' + n.id),
+          'Permanently delete the latest unchanged capture and its links and review cards? This cannot be undone.',
+          new InlineKeyboard().text('Delete permanently', 'delete:' + n.id),
         )
       : say('No eligible capture.')
   }
-  if (p.callback?.startsWith('undo:')) {
-    const n = note(s, p.callback.slice(5))
+  if (p.callback?.startsWith('undo:')) return say('Send /undo again to review permanent deletion.')
+  if (p.callback?.startsWith('delete:')) {
+    const n = note(s, p.callback.slice(7))
     if (
       !allowed(s, n) ||
       n.v !== 1 ||
       !s.captures.some((x) => x.id === n.id && x.source.startsWith('Telegram'))
     )
       return
-    await store.mutate((latest) => change(latest, { op: 'status', id: n.id, v: 1, status: 'trash' }))
+    await store.mutate((latest, work) => {
+      const next = change(latest, { op: 'delete', id: n.id, v: 1 })
+      const removed = removedAssets(latest, next)
+      if (removed.length) work.push({ kind: 'cleanup', key: 'delete:' + p.id, payload: removed })
+      return next
+    })
     return
   }
   if (p.callback?.startsWith('question:')) {
@@ -322,7 +329,7 @@ export async function deliver(
         '/review — Start or resume a flashcard review.',
         '/random — Rediscover a random note.',
         '/open — Preview the first available note, or use /open <note-id> for a specific note.',
-        '/undo — Confirm before moving your latest unchanged Telegram capture to Trash.',
+        '/undo — Confirm permanent deletion of your latest unchanged Telegram capture.',
         '/help — Show this guide.',
       ].join('\n'),
     )

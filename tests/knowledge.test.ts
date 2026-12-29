@@ -21,7 +21,7 @@ import {
   type State,
 } from '../shared/core'
 import { seed } from '../shared/seed'
-import { inspect, pack } from '../shared/portable'
+import { inspect, pack, removedAssets } from '../shared/portable'
 import { ask, indexNote, organize, generate, consolidate, evaluate, passages } from '../server/ai'
 import { routes, route, meter, type Run } from '../server/meter'
 import { period, totals } from '../shared/usage'
@@ -36,7 +36,7 @@ test('new editor notes require a title and body without changing Markdown or raw
   assert.equal(save('标题', '    code\n').notes[0].body, '    code\n')
   assert.equal(save('', 'A quick thought', 'Web').captures[0].raw, 'A quick thought')
 })
-test('deleting a collection trashes nested notes atomically and preserves original captures', () => {
+test('deleting a collection permanently removes nested, archived and trashed members atomically', () => {
   const s = seed()
   s.prefs.folders = ['Trading', 'Trading/Empty', 'Trading desk']
   s.notes[1].folder = 'Trading/Spreads'
@@ -54,33 +54,28 @@ test('deleting a collection trashes nested notes atomically and preserves origin
   assert.equal(renamed.notes[0].v, 2)
   assert.equal(renamed.notes[2].v, 1)
   const deletion = { key: uid(), action: collectionDeletion(renamed, 'Markets') }
-  const trashed = apply(renamed, deletion)
-  assert.equal(apply(trashed, deletion), trashed)
-  assert.deepEqual(trashed.prefs.folders, ['Trading desk'])
-  assert(!collectionNames(trashed).some((f) => f.startsWith('Markets')))
-  for (const [i, n] of renamed.notes.entries()) {
-    if (n.folder.startsWith('Markets') && n.status !== 'trash') {
-      assert.equal(trashed.notes[i].status, 'trash')
-      assert.equal(trashed.notes[i].v, n.v + 1)
-      assert.equal(trashed.notes[i].body, n.body)
-    } else assert.deepEqual(trashed.notes[i], n)
+  const deleted = apply(renamed, deletion)
+  assert.equal(apply(deleted, deletion), deleted)
+  assert.deepEqual(deleted.prefs.folders, ['Trading desk'])
+  assert(!collectionNames(deleted).some((f) => f.startsWith('Markets')))
+  assert.equal(Object.keys(deletion.action.versions).length, 6)
+  assert.equal(deleted.notes.length, s.notes.length - 6)
+  assert.equal(deleted.captures.length, s.captures.length - 6)
+  for (const id of Object.keys(deletion.action.versions)) {
+    assert(!JSON.stringify(deleted).includes(id))
   }
-  assert.deepEqual(trashed.captures, s.captures)
-  assert.deepEqual(trashed.events, s.events)
-  assert(trashed.cards.every((c) => eligible(trashed, c) === !c.stale))
-  assert(trashed.cards.some((c) => c.stale))
-  const child = trashed.notes[1]
-  const restored = dispatch(trashed, { op: 'status', id: child.id, v: child.v, status: 'active' })
-  assert(collectionNames(restored).includes('Markets/Spreads'))
-  assert.throws(() => dispatch(trashed, collectionDeletion(trashed, 'Inbox')), /default/)
+  assert.equal(deleted.cards.length, 2)
+  assert(deleted.cards.every((c) => eligible(deleted, c)))
+  assert.throws(() => dispatch(deleted, collectionDeletion(deleted, 'Inbox')), /default/)
   for (const to of ['  ', 'trading', 'Trading/Child', 'Bad/../path', 'engineering']) {
     const from = to === 'trading' ? null : 'Trading'
     assert.throws(() => dispatch(s, { op: 'collection', from, to }))
   }
 })
-test('stale collection deletions cannot trash new or edited notes on sync', () => {
+test('stale collection deletions cannot remove new or edited notes on sync', () => {
   const s = seed()
   const deletion = collectionDeletion(s, 'Trading')
+  assert.throws(() => dispatch(s, { ...deletion, permanent: undefined }), /Conflict/)
   const added = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft('New', 'Trading/Sub') })
   const n = s.notes[0]
   const edited = dispatch(s, { op: 'save', id: n.id, v: n.v, data: { ...n, body: 'Edited' } })
@@ -93,12 +88,92 @@ test('collection operations keep excluded notes private without excluding the en
   s.prefs.blocked = ['Trading', 'Trading/Child', 'Personal']
   const renamed = dispatch(s, { op: 'collection', from: 'Trading', to: '市场' })
   assert.deepEqual(renamed.prefs.blocked, ['市场', '市场/Child', 'Personal'])
-  assert(!allowed(renamed, renamed.notes[0]))
+  assert.equal(allowed(renamed, renamed.notes[0]), false)
+  const linked = renamed.notes[4]
+  linked.captures.push(renamed.notes[0].id)
+  assert.equal(allowed(renamed, linked), false)
   const deleted = dispatch(renamed, collectionDeletion(renamed, '市场'))
+  assert.equal(deleted.notes.find((n) => n.id === linked.id)?.allow, false)
   assert.deepEqual(deleted.prefs.blocked, ['Personal'])
-  assert.equal(deleted.notes[0].allow, false)
-  assert(!allowed(deleted, deleted.notes[0]))
-  assert(allowed(deleted, deleted.notes[2]))
+  assert(!deleted.notes.some((n) => n.id === renamed.notes[0].id))
+  assert(
+    allowed(
+      deleted,
+      deleted.notes.find((n) => n.id === renamed.notes[2].id),
+    ),
+  )
+})
+test('permanent deletion unlinks notes, review history, mixed cards and unshared files', () => {
+  const s = seed()
+  const [target, survivor] = s.notes
+  const file = { id: uid(), name: 'document.pdf', mime: 'application/pdf', size: 10 } as const
+  const shared = { ...file, id: uid() }
+  target.files = [file, shared]
+  survivor.files = [shared]
+  survivor.body += ' See [[成交量|Volume]] and [[Daily bars vs. intraday totals]].'
+  survivor.links.push(target.id)
+  s.dismissed.push([target.id, survivor.id].sort().join())
+  s.last = target.id
+  s.suggestions.push({
+    a: survivor.id,
+    b: target.id,
+    av: 1,
+    bv: 1,
+    reason: '',
+    quotes: [],
+    proposal: 'proposal',
+  })
+  const [kept, graded, mixed, next] = s.cards
+  mixed.sources.push(graded.sources[0])
+  s.session = {
+    id: uid(),
+    date: '2026-12-28',
+    queue: [graded.id, kept.id, mixed.id, next.id],
+    pos: 2,
+    extra: false,
+  }
+  s.prompt = { session: s.session.id, card: mixed.id, message: 12 }
+  s.events.push({
+    id: uid(),
+    card: graded.id,
+    session: s.session.id,
+    rating: 2,
+    at: 123,
+    revision: 1,
+    log: '',
+  })
+  const op = { op: 'delete', id: target.id, v: target.v } as const
+  assert.throws(() => dispatch(s, { ...op, v: 0 }), /Conflict/)
+  const deleted = dispatch(s, op)
+  assert.equal(resolve(deleted, '成交量'), undefined)
+  assert.equal(deleted.notes[0].body.endsWith('See Volume and Daily bars vs. intraday totals.'), true)
+  assert.equal(deleted.notes[0].v, 2)
+  assert.equal(deleted.notes[0].links.length, 0)
+  assert.equal(deleted.suggestions.length, 0)
+  assert.equal(deleted.dismissed.length, 0)
+  assert.equal(deleted.events.length, 0)
+  assert.equal(deleted.prompt, undefined)
+  assert.deepEqual(deleted.session?.queue, [kept.id, next.id])
+  assert.equal(deleted.session?.pos, 1)
+  assert(!deleted.cards.some((c) => c.sources.some((x) => x.id === target.id)))
+  assert(!JSON.stringify(deleted).includes(target.id))
+  assert.deepEqual(removedAssets(s, deleted), [file.id])
+  assert.deepEqual(
+    removedAssets(s, dispatch(s, collectionDeletion(s, 'Trading'))).sort(),
+    [file.id, shared.id].sort(),
+  )
+  assert.equal(schema.safeParse(deleted).success, true)
+})
+
+test('deleting either side of a merge leaves no live reference to the deleted note', () => {
+  const s = seed()
+  const [a, b] = s.notes
+  const merged = dispatch(s, { op: 'relate', action: 'merge', id: a.id, v: a.v, target: b.id, tv: b.v })
+  for (const id of [a.id, b.id]) {
+    const deleted = dispatch(merged, { op: 'delete', id, v: 2 })
+    assert(!JSON.stringify(deleted).includes(id))
+    assert.equal(deleted.notes.length, s.notes.length - 1)
+  }
 })
 const fake =
   (value: unknown): Run =>

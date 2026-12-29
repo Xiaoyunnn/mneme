@@ -1237,6 +1237,9 @@ summary {
     text-wrap: balance;
   }
 }
+.note-actions .delete-note {
+  color: var(--orange);
+}
 .note-actions > :is(a, button) {
   display: flex;
   align-items: center;

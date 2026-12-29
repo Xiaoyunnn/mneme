@@ -1,4 +1,4 @@
-import { assets } from '../../shared/portable'
+import { removedAssets } from '../../shared/portable'
 import { wake } from '../../server/wake'
 import { z } from 'zod'
 import { uid, allowed, envelope, note, schema, active } from '../../shared/core'
@@ -38,11 +38,8 @@ export default async function handler(req: Request) {
           const next = change(latest, a, key)
           if (next !== latest && a.op === 'save')
             afterWebSave(next, note(next, a.id)!, work, a.source, !a.v)
-          if (next !== latest && a.op === 'delete') {
-            const keep = new Set(assets(next).map((x) => x.id))
-            const removed = assets(latest)
-              .map((x) => x.id)
-              .filter((id) => !keep.has(id))
+          if (next !== latest && (a.op === 'delete' || (a.op === 'collection' && a.to === null))) {
+            const removed = removedAssets(latest, next)
             if (removed.length) work.push({ kind: 'cleanup', key: 'delete:' + key, payload: removed })
           }
           queued = !!work.length

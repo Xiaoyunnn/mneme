@@ -31,31 +31,30 @@ export function NoteActions({ note: n, label }: { note: Note; label: string }) {
       <Link to={withCollection(url(n) + '?history')}>Version history</Link>
       <Link to={withCollection(url(n) + '?source')}>Original captures</Link>
       <Link to={withCollection(url(n) + '?cards')}>Review cards</Link>
-      {(['active', 'archived', 'trash'] as const)
-        .filter((t) => n.status !== t)
-        .map((status) => (
-          <button
-            key={status}
-            onClick={() => {
-              send({ op: 'status', id, v, status })
-              go(withCollection('/library'))
-            }}
-          >
-            {status === 'active' ? 'Restore' : status === 'trash' ? 'Move to trash' : 'Archive'}
-          </button>
-        ))}
-      {n.status === 'trash' && (
-        <button
-          onClick={() => {
-            if (confirm('Permanently delete this note and associated cards?')) {
-              send({ op: 'delete', id, v })
-              go(withCollection('/library'))
-            }
-          }}
-        >
-          Delete permanently
-        </button>
-      )}
+      <button
+        onClick={() => {
+          const status = n.status === 'active' ? 'archived' : 'active'
+          if (send({ op: 'status', id, v, status })) go(withCollection('/library'))
+        }}
+      >
+        {n.status === 'active' ? 'Archive' : 'Restore'}
+      </button>
+      <button
+        className="delete-note"
+        onClick={() => {
+          if (
+            !confirm(
+              'Permanently delete “' +
+                title(n) +
+                '” and its history, links and review cards? This cannot be undone.',
+            )
+          )
+            return
+          if (send({ op: 'delete', id, v })) go(withCollection('/library'), { replace: true })
+        }}
+      >
+        Delete permanently
+      </button>
       {s.prefs.ai && allowed(s, n) && (
         <AsyncButton onAction={() => requestAI('organize', [id])}>Organize with AI</AsyncButton>
       )}

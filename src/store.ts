@@ -120,7 +120,13 @@ export async function logout() {
 export function send(action: Op, afterPersist?: () => void) {
   try {
     const item = { action, key: uid() }
+    const before = state
     state = apply(state, item, Date.now(), 'You', zone)
+    const deleting = action.op === 'delete' || (action.op === 'collection' && action.to === null)
+    if (deleting) {
+      const ids = action.op === 'delete' ? [action.id] : Object.keys(action.versions ?? {})
+      for (const id of ids) sessionStorage.removeItem(space() + ':editor:' + id)
+    }
     if (!demo) {
       queue.push(item)
       if (trusted)
@@ -131,8 +137,13 @@ export function send(action: Op, afterPersist?: () => void) {
         }
     }
     if (!demo) status = 'Pending · ' + queue.length
+    const after = state
     void persist()
-      .then(() => {
+      .then(async () => {
+        if (__DEMO__ && demo && deleting) {
+          const { removedAssets } = await import('../shared/portable')
+          await Promise.all(removedAssets(before, after).map((id) => del(id)))
+        }
         afterPersist?.()
         notify()
         if (!demo) void sync()
