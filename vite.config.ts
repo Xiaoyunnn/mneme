@@ -10,9 +10,7 @@ export default defineConfig(({ command, mode }) => ({
       output: {
         manualChunks: {
           react: ['react', 'react-dom/client', 'react-dom', 'react-router-dom'],
-          markdown: ['react-markdown', 'remark-gfm'],
           data: ['zod', 'ts-fsrs', 'idb-keyval'],
-          portable: ['fflate', 'yaml'],
         },
       },
     },

@@ -61,10 +61,10 @@ export function CollectionField({
       menu.style.maxHeight = Math.max(56, Math.min(232, (flip ? above : below) - 12)) + 'px'
     }
     position()
-    reader?.addEventListener('scroll', position)
+    reader?.addEventListener('scroll', position, { passive: true })
     window.addEventListener('resize', position)
     viewport?.addEventListener('resize', position)
-    viewport?.addEventListener('scroll', position)
+    viewport?.addEventListener('scroll', position, { passive: true })
     return () => {
       reader?.removeEventListener('scroll', position)
       window.removeEventListener('resize', position)
@@ -274,16 +274,12 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
         )}
         {problem && (deleting || name.length > 0) && <p role="alert">{problem}</p>}
         <footer>
-          {deleting ? (
-            <button type="button" onClick={() => confirmDelete(false)}>
-              Cancel
-            </button>
-          ) : from ? (
+          {from && !deleting ? (
             <button type="button" className="danger" onClick={() => confirmDelete(true)}>
               <Trash2 /> Delete collection
             </button>
           ) : (
-            <button type="button" onClick={close}>
+            <button type="button" onClick={deleting ? () => confirmDelete(false) : close}>
               Cancel
             </button>
           )}

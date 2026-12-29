@@ -1,6 +1,14 @@
 import { Button } from './components/ui/button'
 import { createRoot } from 'react-dom/client'
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react'
 import { BrowserRouter, Link, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import {
   Search,
@@ -16,7 +24,6 @@ import {
   ArrowUpRight,
   History,
   Shuffle,
-  Ellipsis,
 } from 'lucide-react'
 import { active, draft, pending, randomNote, day, uid, older } from '../shared/core'
 import {
@@ -37,12 +44,25 @@ import {
   auth,
   logout,
 } from './store'
-import { Navigation, Pin, Marker, collections, url, title, when } from './ui'
+import {
+  Navigation,
+  Pin,
+  NoteSummary,
+  Marker,
+  attachmentAccept,
+  collections,
+  url,
+  title,
+  noteTimeFormatter,
+} from './ui'
 import { CollectionButton } from './collections'
-import { Library, Actions } from './library'
-import { Review, Feed } from './review'
-import { Settings, Ask } from './settings'
+import { NoteActions } from './note-actions'
+import { Review } from './review'
 import './style.css'
+const Library = lazy(() => import('./library'))
+const Settings = lazy(() => import('./settings'))
+const Ask = lazy(() => import('./ask'))
+
 const searchPath = '/library?search'
 function Brand() {
   return (
@@ -63,7 +83,11 @@ function Avatar() {
     </span>
   )
 }
-function Sidebar() {
+function Sidebar({ count }: { count: number }) {
+  const counts = new Map<string, number>()
+  for (const n of s.notes) {
+    if (active(n)) counts.set(n.folder, (counts.get(n.folder) ?? 0) + 1)
+  }
   return (
     <aside>
       <Brand />
@@ -71,7 +95,7 @@ function Sidebar() {
         <Search />
         Search <small>⌘ K</small>
       </Link>
-      <Navigation />
+      <Navigation count={count} />
       <hr />
       <header>
         <small>Collections</small>
@@ -82,7 +106,7 @@ function Sidebar() {
           <div key={f} className="folder-row">
             <Link to={'/library?folder=' + encodeURIComponent(f)}>
               <Marker folder={f} />
-              <small>{s.notes.filter((n) => active(n) && n.folder === f).length}</small>
+              <small>{counts.get(f) ?? 0}</small>
             </Link>
             {f !== 'Inbox' && <CollectionButton folder={f} />}
           </div>
@@ -106,26 +130,8 @@ function Sidebar() {
     </aside>
   )
 }
-function Today() {
-  const now = Date.now(),
-    date = new Date(now),
-    hour = +date.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: zone })
-  const ids = pending(s, now, zone)
-  const topics = new Set(
-    s.cards
-      .filter((c) => ids.includes(c.id))
-      .map((c) => s.notes.find((n) => n.id === c.sources[0].id)?.folder),
-  ).size
-  const notes = s.notes.filter(active).sort((a, b) => b.at - a.at)
-  const [chosen, pick] = useState(
-    () =>
-      older(s)
-        .sort((a, b) => a.created - b.created)
-        .find((x) => x.id !== s.last)?.id,
-  )
-  const pool = older(s),
-    n = pool.find((m) => m.id === chosen) || pool[0]
-  const [body, set] = useState(sessionStorage.getItem('draft:' + owner) || ''),
+function Capture() {
+  const [body, set] = useState(() => sessionStorage.getItem('draft:' + owner) || ''),
     [file, attach] = useState<File>(),
     [busy, wait] = useState(false)
   async function capture(e: FormEvent) {
@@ -146,6 +152,56 @@ function Today() {
       wait(false)
     }
   }
+  return (
+    <>
+      <form className="capture" onSubmit={capture}>
+        <PenLine />
+        <input
+          aria-label="Capture a thought"
+          placeholder="Capture a thought…"
+          value={body}
+          onChange={(e) => {
+            set(e.target.value)
+            sessionStorage.setItem('draft:' + owner, e.target.value)
+          }}
+        />
+        <label aria-label="Attach file">
+          <Paperclip />
+          <input type="file" accept={attachmentAccept} onChange={(e) => attach(e.target.files?.[0])} />
+        </label>
+        <button disabled={busy} aria-label="Send">
+          <ArrowUp />
+        </button>
+      </form>
+      {file && <button onClick={() => attach(undefined)}>Remove {file.name}</button>}
+    </>
+  )
+}
+
+function Today({ ids }: { ids: string[] }) {
+  const now = Date.now(),
+    date = new Date(now),
+    hour = +date.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: zone })
+  const when = noteTimeFormatter()
+  const pendingIds = new Set(ids)
+  const sources = new Set<string>()
+  for (const card of s.cards) {
+    if (pendingIds.has(card.id)) sources.add(card.sources[0].id)
+  }
+  const topics = new Set<string>()
+  const notes = s.notes.filter(active).sort((a, b) => b.at - a.at)
+  for (const note of notes) {
+    if (sources.has(note.id)) topics.add(note.folder)
+  }
+  const pool = older(s, now)
+  const [chosen, pick] = useState(() => {
+    let oldest
+    for (const candidate of pool) {
+      if (candidate.id !== s.last && (!oldest || candidate.created < oldest.created)) oldest = candidate
+    }
+    return oldest?.id
+  })
+  const n = pool.find((m) => m.id === chosen) || pool[0]
   const resume = s.session?.date === day(now, zone) && ids.length
   return (
     <main className="today">
@@ -196,14 +252,14 @@ function Today() {
         </h2>
         {ids.length > 0 && (
           <p>
-            {topics} topic{topics !== 1 ? 's' : ''}  ·  <span className="desk">About </span>
+            {topics.size} topic{topics.size !== 1 ? 's' : ''}  ·  <span className="desk">About </span>
             <span className="mobile">~</span>
             {Math.ceil(ids.length * 0.8)} min<span className="desk">utes</span>
           </p>
         )}
         <Link
           className="primary"
-          to={ids.length ? '/review' : !notes.length ? '/library/new' : '/feed'}
+          to={ids.length ? '/review' : !notes.length ? '/library/new' : '/library'}
           state={{ fromApp: true }}
         >
           {ids.length
@@ -212,34 +268,11 @@ function Today() {
               : 'Start review'
             : !notes.length
               ? 'Write a note'
-              : 'Recall Feed'}
+              : 'Browse library'}
           <ArrowRight />
         </Link>
       </section>
-      <form className="capture" onSubmit={capture}>
-        <PenLine />
-        <input
-          aria-label="Capture a thought"
-          placeholder="Capture a thought…"
-          value={body}
-          onChange={(e) => {
-            set(e.target.value)
-            sessionStorage.setItem('draft:' + owner, e.target.value)
-          }}
-        />
-        <label aria-label="Attach file">
-          <Paperclip />
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp,application/pdf"
-            onChange={(e) => attach(e.target.files?.[0])}
-          />
-        </label>
-        <button disabled={busy} aria-label="Send">
-          <ArrowUp />
-        </button>
-      </form>
-      {file && <button onClick={() => attach(undefined)}>Remove {file.name}</button>}
+      <Capture />
       <div className="columns">
         <section>
           <header>
@@ -251,18 +284,9 @@ function Today() {
           {notes.slice(0, 4).map((m) => (
             <div className="recent" key={m.id}>
               <Link to={url(m)}>
-                <strong>{title(m)}</strong>
-                <Marker n={m} />
-                <time>{when(m.at)}</time>
+                <NoteSummary note={m} time={when(m.at)} />
               </Link>
-              <Actions
-                n={m}
-                trigger={
-                  <button aria-label="Actions">
-                    <Ellipsis />
-                  </button>
-                }
-              />
+              <NoteActions note={m} label="Actions" />
             </div>
           ))}
           {!notes.length && <Link to="/settings#import">Import Obsidian</Link>}
@@ -326,16 +350,16 @@ function App() {
   useSyncExternalStore(subscribe, snapshot)
   const go = useNavigate(),
     loc = useLocation()
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        if (!e.repeat) go(searchPath, { replace: loc.pathname + loc.search === searchPath })
-      }
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      if (!e.repeat) go(searchPath, { replace: loc.pathname + loc.search === searchPath })
     }
+  })
+  useEffect(() => {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [go, loc.pathname, loc.search])
+  }, [])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])
@@ -366,13 +390,14 @@ function App() {
       </main>
     )
   const focus = loc.pathname === '/review'
+  const ids = focus ? [] : pending(s, Date.now(), zone)
   return (
     <div className={focus ? 'focus' : 'shell'}>
       {!focus && (
         <>
-          <Sidebar />
+          <Sidebar count={ids.length} />
           <div className="bottom">
-            <Navigation />
+            <Navigation count={ids.length} />
           </div>
         </>
       )}
@@ -389,14 +414,21 @@ function App() {
           {issue || status} · Retry
         </button>
       )}
-      <Routes>
-        <Route path="/library/:id?" element={<Library />} />
-        <Route path="/settings" element={<Settings />} />
-        <Route path="/ask" element={<Ask />} />
-        <Route path="/review" element={<Review />} />
-        <Route path="/feed" element={<Feed />} />
-        <Route path="*" element={<Today />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <main className="page" role="status">
+            Loading…
+          </main>
+        }
+      >
+        <Routes>
+          <Route path="/library/:id?" element={<Library />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/ask" element={<Ask />} />
+          <Route path="/review" element={<Review />} />
+          <Route path="*" element={<Today ids={ids} />} />
+        </Routes>
+      </Suspense>
     </div>
   )
 }

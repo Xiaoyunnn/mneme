@@ -1,8 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
   Bookmark,
-  ChevronDown,
+  Ellipsis,
   X,
   Sun,
   LibraryBig,
@@ -16,24 +16,18 @@ import {
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { state as s, send, zone } from './store'
-import { collectionNames, day, pending, type Note } from '../shared/core'
-export function Select(props: ComponentProps<'select'>) {
-  return (
-    <span className="select-field">
-      <select {...props} />
-      <ChevronDown aria-hidden="true" />
-    </span>
-  )
-}
+import { collectionNames, day, fileSchema, type Note } from '../shared/core'
+
+export const attachmentAccept = fileSchema.shape.mime.options.join(',')
+
 export const nav = [
   ['/', 'Today', Sun],
   ['/library', 'Library', LibraryBig],
   ['/review', 'Review', Layers],
   ['/ask', 'Ask', Sparkles],
 ] as const
-export function Navigation() {
-  const path = useLocation().pathname,
-    count = pending(s, Date.now(), zone).length
+export function Navigation({ count }: { count: number }) {
+  const path = useLocation().pathname
   return (
     <nav>
       {nav.map(([url, label, Icon]) => (
@@ -51,34 +45,34 @@ export function Navigation() {
     </nav>
   )
 }
-export function Modal({
-  title,
-  className,
-  button,
-  children,
-  open,
-  onClose,
-}: {
+type ModalProps = {
   title: string
   className?: string
-  button?: ReactNode
   children: ReactNode
-  open?: boolean
-  onClose?: () => void
-}) {
-  const [local, set] = useState(false)
+} & (
+  | { triggerLabel: string; open?: never; onClose?: never }
+  | { triggerLabel?: never; open: boolean; onClose: () => void }
+)
+
+export function Modal({ title, className, triggerLabel, children, open, onClose }: ModalProps) {
   return (
     <Dialog.Root
-      open={open ?? local}
-      onOpenChange={(v) => {
-        set(v)
-        if (!v) onClose?.()
+      open={open}
+      onOpenChange={(visible) => {
+        if (!visible) onClose?.()
       }}
     >
-      {button && <Dialog.Trigger asChild>{button}</Dialog.Trigger>}
+      {triggerLabel && (
+        <Dialog.Trigger aria-label={triggerLabel}>
+          <Ellipsis />
+        </Dialog.Trigger>
+      )}
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className={className ? 'modal ' + className : 'modal'} aria-describedby={undefined}>
+        <Dialog.Content
+          className={className ? 'modal ' + className : 'modal'}
+          aria-describedby={undefined}
+        >
           <header>
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close aria-label="Close">
@@ -102,6 +96,26 @@ export function Pin({ n }: { n: Note }) {
     </button>
   )
 }
+
+export function NoteSummary({
+  note,
+  time,
+  preview = false,
+}: {
+  note: Note
+  time: string
+  preview?: boolean
+}) {
+  return (
+    <>
+      <strong>{title(note)}</strong>
+      {preview && <p>{note.aliases[0] || note.body}</p>}
+      <Marker n={note} />
+      <time>{time}</time>
+    </>
+  )
+}
+
 const collectionOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
 export function collections({ includeInbox = false } = {}) {
   const names = collectionNames(s)
@@ -110,7 +124,7 @@ export function collections({ includeInbox = false } = {}) {
 }
 export function Marker({ n, folder }: { n?: Note; folder?: string }) {
   const f = n?.folder || folder || 'Inbox'
-  const i = ['Trading', 'Engineering', 'Personal', 'Ideas'].indexOf(f)
+  const i = ['Trading', 'Engineering', 'Personal', 'Ideas', 'Inbox'].indexOf(f)
   const Icon = n ? [ChartCandlestick, Database, Waves, Lightbulb][i] || Folder : Folder
   return (
     <span className={'marker c' + i}>
@@ -119,14 +133,16 @@ export function Marker({ n, folder }: { n?: Note; folder?: string }) {
     </span>
   )
 }
-export function when(at: number) {
-  const d = new Date(at),
-    today = day(Date.now(), zone)
-  return day(at, zone) === today
-    ? d.toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' })
-    : day(at + 86400000, zone) === today
-      ? 'Yesterday'
-      : d.toLocaleDateString('en-US', { timeZone: zone, month: 'short', day: 'numeric' })
+// Reuse the locale formatters across every row in the same list.
+export function noteTimeFormatter(today = day(Date.now(), zone), timeZone = zone) {
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone })
+  const time = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' })
+  const short = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' })
+  return (at: number) => {
+    if (date.format(at) === today) return time.format(at)
+    if (date.format(at + 86400000) === today) return 'Yesterday'
+    return short.format(at)
+  }
 }
 export const url = (n: Note) => '/library/' + n.id
 export const title = (n: Note) => n.title || n.body.slice(0, 50) || 'Untitled'

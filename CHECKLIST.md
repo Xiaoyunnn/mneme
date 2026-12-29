@@ -15,7 +15,6 @@ The table distinguishes local automated evidence from checks still requiring liv
 | 3.1 Daily review | Start or resume, add a card or generate | select, balance, generate and CardForm | K 20 generated cards, R four days and urgency, UI manual cards |
 | 3.2 Telegram delivery | Set time and toggle daily delivery | daily, receive, telegram, clock, jobs-background | R timezone, validation and callback, DB update replay and leases |
 | 3.3 FSRS | Reveal, grade, skip or suspend | previews, apply and commit_vault | UI reload, PWA overlapping grade, R duplicate buttons |
-| 3.4 Recall Feed | Review options → Recall Feed | Feed, older and bookmark operation | UI swipe, arrows, button, bookmark and source return |
 | 3.5 Feedback | Enter recall before reveal | evaluate, Review, Telegram reply routing | K synthetic correct, partial and mistaken responses, explicit grade checks |
 | 3.6 Cross-note questions | Add source in card editor | generate, source quotes, eligibility checks | K multi-source evidence, edits and restriction, UI two-source card |
 | 3.7 Rediscovery | Shuffle, bookmark or /random | older, randomNote, Today and telegram | R selection, UI shuffle and unchanged daily count |

@@ -51,20 +51,23 @@ export async function api<T = State>(action: string, data: unknown = {}): Promis
 const space = () => 'mneme:' + owner
 function cached() {
   if (demo) return state
-  const ids = new Set(
-    state.cards
-      .filter((c) => state.session?.queue.includes(c.id))
-      .flatMap((c) => c.sources.map((x) => x.id)),
-  )
+  const session = new Set(state.session?.queue)
+  const ids = new Set<string>()
+  for (const card of state.cards) {
+    if (session.has(card.id)) for (const source of card.sources) ids.add(source.id)
+  }
+  for (const { action } of queue) {
+    if ('id' in action) ids.add(action.id)
+  }
   for (const n of [...state.notes].sort((a, b) => b.at - a.at).slice(0, 15)) ids.add(n.id)
-  const notes = state.notes.filter(
-    (n) => n.pin || ids.has(n.id) || queue.some((q) => 'id' in q.action && q.action.id === n.id),
-  )
+  const notes = state.notes.filter((n) => n.pin || ids.has(n.id))
+  const noteIds = new Set(notes.map((n) => n.id))
+  const captures = new Set(notes.flatMap((n) => n.captures))
   return {
     ...state,
     notes,
-    captures: state.captures.filter((x) => notes.some((n) => n.captures.includes(x.id))),
-    cards: state.cards.filter((c) => c.sources.every((x) => notes.some((n) => x.id === n.id))),
+    captures: state.captures.filter((x) => captures.has(x.id)),
+    cards: state.cards.filter((c) => c.sources.every((x) => noteIds.has(x.id))),
     suggestions: [],
   }
 }

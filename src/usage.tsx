@@ -1,6 +1,7 @@
-import { Select } from './ui'
-import { useEffect, useState } from 'react'
-import { state as s, api, notify, sync } from './store'
+import { Select } from './components/ui/fields'
+import { SettingsAction } from './settings-action'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { state as s, api, sync } from './store'
 import { day, allowed } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
 interface Usage {
@@ -23,12 +24,27 @@ interface Usage {
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
     [error, report] = useState('Loading usage…')
+  const pending = useRef(false)
   function load() {
+    if (pending.current) return
+    pending.current = true
     void api<Usage>('usage')
       .then(set)
       .catch((e) => report(e.message))
+      .finally(() => {
+        pending.current = false
+      })
   }
   useEffect(load, [])
+  async function indexHistorical() {
+    const list = s.notes.filter((n) => allowed(s, n))
+    const encoder = new TextEncoder()
+    const bytes = list.reduce((total, n) => total + encoder.encode(n.body).length + 600, 0)
+    const estimate = money(bytes * 20)
+    if (!confirm(`Index ${list.length} eligible notes? Estimate ${estimate} at reference rates.`)) return
+    for (const n of list) await api('generate', { ids: [n.id], feature: 'index' })
+    load()
+  }
   return (
     <section className="stack">
       <header>
@@ -42,56 +58,25 @@ export function UsagePanel() {
         <div key={j.key}>
           {j.kind} · {j.status} {j.error}
           {j.status === 'failed' && (
-            <button
-              onClick={() =>
-                void api('retry', { key: j.key })
-                  .then(load)
-                  .catch((e) => notify(e.message))
-              }
-            >
+            <SettingsAction onAction={() => api('retry', { key: j.key }).then(load)}>
               Retry job
-            </button>
+            </SettingsAction>
           )}
         </div>
       ))}
       {data && (
-        <button
-          onClick={() =>
-            void api('worker')
-              .then(async () => {
-                await sync()
-                load()
-              })
-              .catch((e) => notify(e.message))
-          }
-        >
-          Process next job
-        </button>
-      )}
-      {data?.server && s.prefs.ai && s.prefs.index && (
-        <button
-          onClick={async () => {
-            const list = s.notes.filter((n) => allowed(s, n)),
-              bytes = list.reduce((v, n) => v + new TextEncoder().encode(n.body).length + 600, 0)
-            if (
-              confirm(
-                'Index ' +
-                  list.length +
-                  ' eligible notes? Estimate ' +
-                  money(bytes * 20) +
-                  ' at reference rates.',
-              )
-            )
-              try {
-                for (const n of list) await api('generate', { ids: [n.id], feature: 'index' })
-                load()
-              } catch (e) {
-                notify((e as Error).message)
-              }
+        <SettingsAction
+          onAction={async () => {
+            await api('worker')
+            await sync()
+            load()
           }}
         >
-          Index historical notes
-        </button>
+          Process next job
+        </SettingsAction>
+      )}
+      {data?.server && s.prefs.ai && s.prefs.index && (
+        <SettingsAction onAction={indexHistorical}>Index historical notes</SettingsAction>
       )}
     </section>
   )
@@ -102,14 +87,41 @@ export function Dashboard({ data: d }: { data: Usage }) {
     [to, end] = useState(date),
     [feature, pick] = useState(''),
     [model, choose] = useState('')
-  const price = (x: Row) => d.prices.find((p) => p.version === x.version)?.model || x.version
-  const rows = d.rows.filter((x) => {
-    const date = day(Date.parse(x.at))
-    return (
-      date >= from && date <= to && (!feature || x.feature === feature) && (!model || model === price(x))
-    )
-  })
-  const t = totals(rows)
+  const { ledger, features, models } = useMemo(() => {
+    const modelNames = new Map(d.prices.map((p) => [p.version, p.model]))
+    const features = new Set<string>()
+    const models = new Set<string>()
+    const ledger = d.rows.map((row) => {
+      const model = modelNames.get(row.version) || row.version
+      features.add(row.feature)
+      models.add(model)
+      return { row, date: day(Date.parse(row.at)), model }
+    })
+    return { ledger, features: [...features], models: [...models] }
+  }, [d.prices, d.rows])
+  const { t, daily, groups, organized } = useMemo(() => {
+    const rows: Row[] = []
+    const daily = new Map<string, number>()
+    const groups = new Map<string, number>()
+    let organized = 0
+    for (const entry of ledger) {
+      const { row, date } = entry
+      if (
+        date < from ||
+        date > to ||
+        (feature && row.feature !== feature) ||
+        (model && entry.model !== model)
+      )
+        continue
+      rows.push(row)
+      const spent = Number(row.spent)
+      const group = row.feature + ' / ' + entry.model
+      daily.set(date, (daily.get(date) ?? 0) + spent)
+      groups.set(group, (groups.get(group) ?? 0) + spent)
+      if (row.feature === 'organize') organized += spent
+    }
+    return { t: totals(rows), daily, groups, organized }
+  }, [ledger, from, to, feature, model])
   const attempts = Math.min(s.prefs.attempts, d.limits.attempts)
   return (
     <>
@@ -146,17 +158,11 @@ export function Dashboard({ data: d }: { data: Usage }) {
       <div className="grid grid-cols-2 gap-2">
         <input aria-label="From" type="date" value={from} onChange={(e) => start(e.target.value)} />
         <input aria-label="To" type="date" value={to} onChange={(e) => end(e.target.value)} />
-        <Select aria-label="Feature" onChange={(e) => pick(e.target.value)}>
+        <Select aria-label="Feature" options={features} onChange={(e) => pick(e.target.value)}>
           <option value="">All features</option>
-          {[...new Set(d.rows.map((x) => x.feature))].map((x) => (
-            <option key={x}>{x}</option>
-          ))}
         </Select>
-        <Select aria-label="Model" onChange={(e) => choose(e.target.value)}>
+        <Select aria-label="Model" options={models} onChange={(e) => choose(e.target.value)}>
           <option value="">All models</option>
-          {[...new Set(d.rows.map(price))].map((x) => (
-            <option key={x}>{x}</option>
-          ))}
         </Select>
       </div>
       <p>
@@ -165,12 +171,11 @@ export function Dashboard({ data: d }: { data: Usage }) {
         <br />
         {t.input} input ({t.cached} cached) · {t.output} output · {t.embedding} embedding tokens
         <br />
-        Average organization cost per note ·{' '}
-        {t.notes ? money(totals(rows.filter((x) => x.feature === 'organize')).spent / t.notes) : '—'}
+        Average organization cost per note · {t.notes ? money(organized / t.notes) : '—'}
       </p>
-      {[...new Set(rows.map((x) => x.feature + ' / ' + price(x)))].map((k) => (
-        <p key={k}>
-          {k} · {money(totals(rows.filter((x) => x.feature + ' / ' + price(x) === k)).spent)}
+      {[...groups].map(([group, spent]) => (
+        <p key={group}>
+          {group} · {money(spent)}
         </p>
       ))}
       <details>
@@ -179,7 +184,7 @@ export function Dashboard({ data: d }: { data: Usage }) {
           { length: Math.max(0, Math.min(366, 1 + (Date.parse(to) - Date.parse(from)) / 86400000)) },
           (_, i) => {
             const date = day(Date.parse(from) + i * 86400000),
-              amount = totals(rows.filter((x) => day(Date.parse(x.at)) === date)).spent
+              amount = daily.get(date) ?? 0
             return (
               <p key={date}>
                 {date} <progress aria-label={date} max={t.spent || 1} value={amount} /> {money(amount)}

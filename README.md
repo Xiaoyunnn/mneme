@@ -15,7 +15,7 @@ npm run demo -- --host 127.0.0.1
 
 Visit http://127.0.0.1:5173. Demo mode runs only on loopback with the explicit Vite demo mode. It uses IndexedDB, a synthetic owner and bilingual notes from `shared/seed.ts`. Clear that origin's site data to start again. Avoid storing personal information in the demo. It has no connected account, delivery, live usage ledger or model. The production build excludes its seed module.
 
-Try adding a thought on Today. In Library, search for 成交量, daily bar or include_off_market_trades. Open the Telegram source to compare the raw observation. Use Create a card, optionally add another source and narrow each quote to the exact supporting passage. Start review from Today. Reveal the answer, then choose your rating. Skip moves on without changing the card. Open review options for Recall Feed. Use the profile for Settings on mobile.
+Try adding a thought on Today. In Library, search for 成交量, daily bar or include_off_market_trades. Open the Telegram source to compare the raw observation. Use Create a card, optionally add another source and narrow each quote to the exact supporting passage. Start review from Today. Reveal the answer, then choose your rating. Skip moves on without changing the card. Use the profile for Settings on mobile.
 
 ## Work with notes in Codex
 

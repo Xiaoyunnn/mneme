@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Ellipsis, X, FileText, ChevronRight } from 'lucide-react'
+import { X, FileText, ChevronRight } from 'lucide-react'
 import { state as s, send, zone, api } from './store'
-import { older, current, day, grades, previews, note, uid, type Card } from '../shared/core'
+import { current, day, grades, previews, note, uid, type Card } from '../shared/core'
 import { Pin, Modal, url, title } from './ui'
 export function Review() {
   const r = s.session,
@@ -20,15 +20,7 @@ export function Review() {
           <X />
         </button>
         <strong>{r.extra ? 'Extra practice' : 'Daily review'}</strong>
-        <Modal
-          title="Review options"
-          button={
-            <button aria-label="Options">
-              <Ellipsis />
-            </button>
-          }
-        >
-          <Link to="/feed">Recall Feed</Link>
+        <Modal title="Review options" triggerLabel="Options">
           <Link to="/settings">Settings</Link>
           {c && (
             <button
@@ -59,7 +51,6 @@ export function Review() {
         <div className="stack">
           <h1>Review complete</h1>
           <Link to="/">Back to Today</Link>
-          <Link to="/feed">Recall Feed</Link>
           <button onClick={() => send({ op: 'start', extra: true, id: uid() })}>Extra practice</button>
         </div>
       )}
@@ -93,7 +84,7 @@ function Question({ c }: { c: Card }) {
             <small>Answer</small>
             <p>{c.answer}</p>
             {feedback && <p>{feedback}</p>}
-            {c.sources.map((x) => {
+            {c.sources.map((x, index) => {
               const n = note(s, x.id)!
               return (
                 <Link
@@ -103,7 +94,7 @@ function Question({ c }: { c: Card }) {
                   state={{ back: '/review' }}
                 >
                   <FileText />
-                  {c.sources.length > 1 ? '[' + (c.sources.indexOf(x) + 1) + '] ' : ''}
+                  {c.sources.length > 1 ? '[' + (index + 1) + '] ' : ''}
                   {title(n)}
                   <ChevronRight />
                 </Link>
@@ -149,58 +140,5 @@ function Question({ c }: { c: Card }) {
         Skip for now
       </button>
     </>
-  )
-}
-let position = 0
-export function Feed() {
-  const notes = older(s),
-    [i, set] = useState(Math.min(position, notes.length - 1)),
-    n = notes[i],
-    touch = useRef(0)
-  function step(by: number) {
-    if (notes.length) set((position = (i + by + notes.length) % notes.length))
-  }
-  useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (e.key === 'ArrowUp') step(-1)
-      if (e.key === 'ArrowDown') step(1)
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  })
-  return (
-    <main
-      className="page"
-      onTouchStart={(e) => (touch.current = e.touches[0].clientY)}
-      onTouchEnd={(e) => {
-        const delta = touch.current - e.changedTouches[0].clientY
-        if (Math.abs(delta) > 60) step(Math.sign(delta))
-      }}
-    >
-      <header>
-        <h1>Recall Feed</h1>
-        <Link to="/review">Review</Link>
-      </header>
-      {n ? (
-        <article className="question">
-          <header>
-            <b>{n.folder}</b>
-            <Pin n={n} />
-          </header>
-          <h2>{title(n)}</h2>
-          <p>{n.body.slice(0, 450)}</p>
-          <Link to={url(n)} state={{ back: '/feed' }}>
-            Open original
-          </Link>
-          <header>
-            <button onClick={() => step(-1)}>Previous</button>
-            {i + 1} / {notes.length}
-            <button onClick={() => step(1)}>Next</button>
-          </header>
-        </article>
-      ) : (
-        <p>No older notes available.</p>
-      )}
-    </main>
   )
 }

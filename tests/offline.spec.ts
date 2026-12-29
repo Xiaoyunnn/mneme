@@ -62,13 +62,34 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   })
   await p.goto('http://127.0.0.1:5175/')
   await expect(p.getByText('Resume review')).toBeVisible()
+  const initialScripts = await p.locator('script[src],link[rel="modulepreload"]').evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')),
+  )
+  expect(initialScripts.join(' ')).not.toMatch(/assets\/(markdown|portable|archive|library|settings|ask)-/)
   await p.evaluate(async () => {
     await navigator.serviceWorker.ready
   })
   await p.goto('http://127.0.0.1:5175/settings')
   await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
-  await p.setViewportSize({ width: 390, height: 844 })
-  await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
+  await expect(p.locator('.settings.stack')).toHaveCSS('gap', '8px')
+  await expect(p.getByText('ask / Terra · $0.0065')).toBeVisible()
+  await p.getByText('Daily trend').click()
+  await expect(p.locator('details progress[value="6500000"]')).toHaveCount(1)
+  await p.getByLabel('Model', { exact: true }).selectOption('Terra')
+  await expect(p.getByText('ask / Terra · $0.0065')).toBeVisible()
+  for (const width of [1440, 440, 320, 390]) {
+    await p.setViewportSize({ width, height: 844 })
+    const from = (await p.getByLabel('From', { exact: true }).boundingBox())!
+    const to = (await p.getByLabel('To', { exact: true }).boundingBox())!
+    const field = (await p.getByLabel('Question language').boundingBox())!
+    expect(from.y).toBe(to.y)
+    expect(from.x).toBe(field.x)
+    expect(from.x + from.width).toBeLessThan(to.x)
+    expect(to.x + to.width).toBeCloseTo(field.x + field.width, 0)
+    expect(to.x + to.width).toBeLessThan(width)
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
+  }
   expect(models).toBe(0)
   await p.goto('http://127.0.0.1:5175/review')
   await expect(p.getByText('Show answer')).toBeVisible()
@@ -85,6 +106,11 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   await expect(p.getByText('airplane 成交量')).toBeVisible()
   await p.reload()
   await expect(p.getByText('airplane 成交量')).toBeVisible()
+  await p.getByRole('link', { name: 'Ask', exact: true }).click()
+  await p.getByPlaceholder('Ask about your notes…').fill('airplane 成交量')
+  await p.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(p.getByText('Matching passages · no generated claims')).toBeVisible()
+  await expect(p.locator('main section a').first()).toContainText('airplane 成交量')
   await p.getByRole('link', { name: 'Library' }).click()
   await p.getByRole('button', { name: 'Manage collections' }).click()
   await p.getByRole('dialog').getByRole('button', { name: 'Trading' }).click()
