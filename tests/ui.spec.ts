@@ -117,6 +117,7 @@ test('Note titles and Markdown use responsive font sizes', async ({ page: p }) =
       const heading = body.locator(`:scope > h${index + 1}`)
       await expect(heading).toHaveCSS('font-size', `${size}px`)
       await expect(heading).toHaveCSS('padding-bottom', '0px')
+      await expect(heading).toHaveCSS('font-weight', '700')
       await expect(heading).toHaveCSS('margin-bottom', '8px')
     }
     for (const selector of [':scope > p', 'blockquote p', 'th', 'td']) {
