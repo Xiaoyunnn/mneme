@@ -221,14 +221,19 @@ export async function upload(file: File, name = file.name, id = uid()) {
   return asset
 }
 export async function storeFile(id: string, file: File) {
-  if (demo) await set(id, file)
+  // Some private WebKit sessions cannot store File objects in IndexedDB.
+  if (demo) await set(id, { bytes: await file.arrayBuffer(), type: file.type })
   else {
     const { error } = await auth!.storage.from('attachments').upload(owner + '/' + id, file)
     if (error) throw Error('Upload failed')
   }
 }
 export async function download(a: Pick<Asset, 'id'>): Promise<Blob> {
-  if (demo) return get(a.id) as Promise<Blob>
+  if (demo) {
+    const file = await get<Blob | { bytes: ArrayBuffer; type: string }>(a.id)
+    if (!file) throw Error('File unavailable')
+    return file instanceof Blob ? file : new Blob([file.bytes], { type: file.type })
+  }
   const { data, error } = await auth!.storage.from('attachments').download(owner + '/' + a.id)
   if (error) throw Error('File unavailable')
   return data

@@ -1,3 +1,4 @@
+import { AsyncButton } from './async-button'
 import {
   useState,
   useEffect,
@@ -288,8 +289,8 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
         )}
         <footer>
           {!n && !hasNoteContent(data) && <span>Enter a title and body to save.</span>}
-          <Button type="submit" disabled={!canSave}>
-            {busy ? 'Saving…' : conflict ? 'Keep both' : 'Save'}
+          <Button type="submit" aria-busy={busy} disabled={!canSave}>
+            {conflict ? 'Keep both' : 'Save'}
           </Button>
         </footer>
       </fieldset>
@@ -368,15 +369,14 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
             checked={advanced}
             onChange={toggle}
           />
-          <button
-            type="button"
-            onClick={() => {
-              void requestAI('cards', ids, advanced)
+          <AsyncButton
+            onAction={async () => {
+              await requestAI('cards', ids, advanced)
               close()
             }}
           >
             Generate with AI
-          </button>
+          </AsyncButton>
         </>
       )}
       {c && (

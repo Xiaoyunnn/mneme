@@ -1,3 +1,4 @@
+import { AsyncButton } from './async-button'
 import { Button } from './components/ui/button'
 import { createRoot } from 'react-dom/client'
 import {
@@ -117,10 +118,10 @@ function Sidebar({ count }: { count: number }) {
         ))}
       </div>
       <footer>
-        <button onClick={() => void sync()}>
+        <AsyncButton onAction={sync}>
           <CloudCheck />
           {status}
-        </button>
+        </AsyncButton>
         <hr />
         <Link to="/settings">
           <Avatar />
@@ -186,7 +187,7 @@ function Capture() {
     [busy, wait] = useState(false)
   async function capture(e: FormEvent) {
     e.preventDefault()
-    if (!body.trim() && !file) return
+    if (busy || (!body.trim() && !file)) return
     wait(true)
     try {
       const data = draft(body)
@@ -219,7 +220,7 @@ function Capture() {
           <Paperclip />
           <input type="file" accept={attachmentAccept} onChange={(e) => attach(e.target.files?.[0])} />
         </label>
-        <button disabled={busy} aria-label="Send">
+        <button disabled={busy} aria-busy={busy} aria-label="Send">
           <ArrowUp />
         </button>
       </form>
@@ -423,21 +424,23 @@ function App() {
         <h2>{status}</h2>
         <p>{issue}</p>
         {auth && !owner && (
-          <Button
-            onClick={() =>
-              auth!.auth.signInWithOAuth({
+          <AsyncButton
+            className="primary"
+            onAction={async () => {
+              const { error } = await auth!.auth.signInWithOAuth({
                 provider: 'google',
                 options: { redirectTo: location.origin + '/auth/callback' },
               })
-            }
+              if (error) throw error
+            }}
           >
             Continue with Google
-          </Button>
+          </AsyncButton>
         )}
         {owner && (
           <>
             <button onClick={() => location.reload()}>Retry</button>
-            <button onClick={logout}>Sign out</button>
+            <AsyncButton onAction={logout}>Sign out</AsyncButton>
           </>
         )}
       </main>

@@ -1,10 +1,10 @@
 import { Select } from './components/ui/fields'
-import { SettingsAction } from './settings-action'
+import { AsyncButton } from './async-button'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { state as s, api, sync } from './store'
+import { state as s, api, sync, demo } from './store'
 import { day, allowed } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
-interface Usage {
+export interface Usage {
   server: boolean
   telegram: boolean
   mirror: boolean
@@ -22,7 +22,7 @@ interface Usage {
   jobs: {
     key: string
     status: string
-    error: string
+    error?: string | null
     kind: string
     source?: string
     target?: string
@@ -34,17 +34,43 @@ export function UsagePanel() {
   const [data, set] = useState<Usage>(),
     [error, report] = useState('Loading usage…')
   const pending = useRef(false)
-  function load() {
+  async function load() {
     if (pending.current) return
     pending.current = true
-    void api<Usage>('usage')
-      .then(set)
+    const request =
+      import.meta.env.DEV && demo
+        ? import('./demo-usage').then((m) => m.sampleUsage())
+        : api<Usage>('usage')
+    await request
+      .then((result) => {
+        set(result)
+        report('')
+      })
       .catch((e) => report(e.message))
       .finally(() => {
         pending.current = false
       })
   }
-  useEffect(load, [])
+  useEffect(() => {
+    void load()
+  }, [])
+  async function retry(key: string) {
+    if (demo) {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      set(
+        (current) =>
+          current && {
+            ...current,
+            jobs: current.jobs.map((job) =>
+              job.key === key ? { ...job, status: 'ready', error: null } : job,
+            ),
+          },
+      )
+      return
+    }
+    await api('retry', { key })
+    await load()
+  }
   async function indexHistorical() {
     const list = s.notes.filter((n) => allowed(s, n))
     const encoder = new TextEncoder()
@@ -52,47 +78,212 @@ export function UsagePanel() {
     const estimate = money(bytes * 20)
     if (!confirm(`Index ${list.length} eligible notes? Estimate ${estimate} at reference rates.`)) return
     for (const n of list) await api('generate', { ids: [n.id], feature: 'index' })
-    load()
+    await load()
   }
   return (
-    <section className="stack">
+    <section className="stack usage" aria-label="AI usage">
       <header>
         <h2>AI usage</h2>
-        <button className="soft" onClick={load}>
+        <AsyncButton className="soft" disabled={!data && error === 'Loading usage…'} onAction={load}>
           Refresh
-        </button>
+        </AsyncButton>
       </header>
-      {data ? <Dashboard data={data} /> : error}
-      {data?.jobs.map((j) => (
-        <div key={j.key}>
-          {j.feature || j.step || j.kind} · {j.status} {j.error}{' '}
-          {s.notes.find((n) => n.id === (j.source || j.target))?.title}
-          {j.status === 'failed' && (
-            <SettingsAction onAction={() => api('retry', { key: j.key }).then(load)}>
-              Retry job
-            </SettingsAction>
-          )}
-        </div>
-      ))}
-      {data && (
-        <SettingsAction
-          onAction={async () => {
-            await api('worker')
-            await sync()
-            load()
-          }}
-        >
-          Process next job
-        </SettingsAction>
+      {demo && (
+        <p className="usage-demo">Sample data · Retries are simulated. Refresh resets the demo.</p>
       )}
-      {data?.server && s.prefs.ai && s.prefs.index && (
-        <SettingsAction onAction={indexHistorical}>Index historical notes</SettingsAction>
+      {error && <p role="status">{error}</p>}
+      {data && (
+        <>
+          <Budget data={data} />
+          <Jobs jobs={data.jobs} load={load} retry={retry} />
+          <Activity data={data} />
+          {!demo && data.server && s.prefs.ai && s.prefs.index && (
+            <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>
+          )}
+        </>
       )}
     </section>
   )
 }
-export function Dashboard({ data: d }: { data: Usage }) {
-  const { date, first, month, today, reset, tomorrow, projection } = period(d.rows)
+
+const labels: Record<string, string> = {
+  organize: 'Organize note',
+  index: 'Semantic indexing',
+  cards: 'Generate cards',
+  wiki: 'Wiki update',
+  ask: 'Ask Mneme',
+  feedback: 'Answer feedback',
+  vision: 'Image analysis',
+  ocr: 'Scanned PDF reading',
+  telegram: 'Telegram message',
+  delivery: 'Telegram review delivery',
+  notice: 'Telegram notification',
+  pdf: 'PDF extraction',
+  article: 'Article extraction',
+  image: 'Image analysis',
+  cleanup: 'File cleanup',
+  light: 'Light',
+  standard: 'Standard',
+  advanced: 'Advanced',
+  embed: 'Embeddings',
+}
+const label = (key: string) => labels[key] ?? key
+const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const dollars = (n: number) => (n !== 0 && n < 1e7 ? money(n) : '$' + (n / 1e9).toFixed(2))
+
+function Budget({ data: d }: { data: Usage }) {
+  const { month, today, reset, tomorrow, projection } = useMemo(() => period(d.rows), [d.rows])
+  const attempts = Math.min(s.prefs.attempts, d.limits.attempts)
+  return (
+    <>
+      <div className="usage-services">
+        {(
+          [
+            ['Server AI', d.server],
+            ['Telegram', d.telegram],
+            ['Mirror', d.mirror],
+          ] as const
+        ).map(([name, on]) => (
+          <span key={name} data-on={!!on}>
+            {name} {on ? 'on' : 'off'}
+          </span>
+        ))}
+      </div>
+      <div className="usage-card">
+        {(
+          [
+            ['daily', 'Today', today, tomorrow],
+            ['monthly', 'This month', month, reset],
+          ] as const
+        ).map(([k, title, x, when]) => {
+          const cap = Math.min(s.prefs[k], d.limits[k]) * 1e9
+          const used = x.spent + x.held
+          return (
+            <div className="usage-budget" key={k}>
+              <div className="usage-row">
+                <strong>{title}</strong>
+                <span>
+                  {dollars(Math.max(0, cap - used))} left of {dollars(cap)}
+                </span>
+              </div>
+              <div className="usage-track" aria-hidden="true">
+                <span style={{ width: Math.min(100, (100 * x.spent) / (cap || 1)) + '%' }} />
+                <span style={{ width: Math.min(100, (100 * x.held) / (cap || 1)) + '%' }} />
+              </div>
+              <div className="usage-row text-muted">
+                <span>
+                  {dollars(x.spent)} spent · {dollars(x.held)} reserved
+                </span>
+                <span>Resets {shortDate.format(Date.parse(when))}</span>
+              </div>
+              {used >= cap * 0.8 && (
+                <strong role="alert">
+                  {used >= cap ? 'Budget limit reached' : 'Over 80% of budget used'}
+                </strong>
+              )}
+            </div>
+          )
+        })}
+        <div className="usage-row">
+          <span>
+            Attempts today{' '}
+            <b>
+              {today.attempts} / {attempts}
+            </b>
+          </span>
+          <span>
+            Month forecast <b>{projection === null ? '—' : dollars(projection)}</b>
+          </span>
+        </div>
+        {today.attempts >= attempts * 0.8 && (
+          <p role="alert">
+            {today.attempts >= attempts ? 'Attempt limit reached' : 'Near attempt limit'}
+          </p>
+        )}
+      </div>
+      <p className="text-muted">
+        Estimates in USD at configured rates. Reserved funds cover pending requests. Limits reset at
+        midnight Singapore time.
+      </p>
+    </>
+  )
+}
+
+function Jobs({
+  jobs,
+  load,
+  retry,
+}: {
+  jobs: Usage['jobs']
+  load: () => Promise<void>
+  retry: (key: string) => Promise<void>
+}) {
+  const titles = new Map(s.notes.map((n) => [n.id, n.title]))
+  const failed = jobs.filter((j) => j.status === 'failed')
+  const active = jobs.filter((j) => j.status !== 'failed')
+  return (
+    <section className="stack" aria-label="Background jobs">
+      <h3>Background jobs</h3>
+      {!jobs.length ? (
+        <p className="text-muted">No pending or failed jobs.</p>
+      ) : (
+        <>
+          <p className="text-muted">
+            Includes Telegram and file processing. A failed job may have used no AI tokens.
+          </p>
+          <ul className="usage-card">
+            {[...failed, ...active].map((j) => {
+              const title = titles.get(j.source || j.target || '')
+              const status =
+                j.status === 'failed'
+                  ? 'Failed'
+                  : j.status === 'running'
+                    ? 'Running'
+                    : j.error
+                      ? 'Retry pending'
+                      : 'Queued'
+              return (
+                <li key={j.key} className="usage-job">
+                  <div className="usage-row">
+                    <strong>{label(j.feature || j.step || j.kind)}</strong>
+                    <span className="usage-tag" data-state={j.status}>
+                      {status}
+                    </span>
+                  </div>
+                  {title && <p>{title}</p>}
+                  {j.error && (
+                    <p className="text-muted">
+                      {j.status === 'failed' ? '' : 'Last attempt · '}
+                      {j.error}
+                    </p>
+                  )}
+                  {j.status === 'failed' && (
+                    <AsyncButton onAction={() => retry(j.key)}>Retry job</AsyncButton>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {!demo && active.some((j) => j.status === 'ready') && (
+            <AsyncButton
+              onAction={async () => {
+                await api('worker')
+                await sync()
+                await load()
+              }}
+            >
+              Process next job
+            </AsyncButton>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function Activity({ data: d }: { data: Usage }) {
+  const date = day(),
+    first = demo ? day(Date.now() - 27 * 86400000) : date.slice(0, 8) + '01'
   const [from, start] = useState(first),
     [to, end] = useState(date),
     [feature, pick] = useState(''),
@@ -112,7 +303,7 @@ export function Dashboard({ data: d }: { data: Usage }) {
   const { t, daily, groups, organized } = useMemo(() => {
     const rows: Row[] = []
     const daily = new Map<string, number>()
-    const groups = new Map<string, number>()
+    const groups = new Map<string, { feature: string; model: string; spent: number }>()
     let organized = 0
     for (const entry of ledger) {
       const { row, date } = entry
@@ -125,98 +316,134 @@ export function Dashboard({ data: d }: { data: Usage }) {
         continue
       rows.push(row)
       const spent = Number(row.spent)
-      const group = row.feature + ' / ' + entry.model
+      const key = row.feature + '/' + entry.model
       daily.set(date, (daily.get(date) ?? 0) + spent)
-      groups.set(group, (groups.get(group) ?? 0) + spent)
+      const group = groups.get(key)
+      if (group) group.spent += spent
+      else groups.set(key, { feature: row.feature, model: entry.model, spent })
       if (row.feature === 'organize') organized += spent
     }
     return { t: totals(rows), daily, groups, organized }
   }, [ledger, from, to, feature, model])
-  const attempts = Math.min(s.prefs.attempts, d.limits.attempts)
+  const valid = from && to && from <= to
+  const peak = Math.max(1, ...daily.values())
   return (
-    <>
-      <p>
-        Server AI {d.server ? 'available' : 'off'} · Telegram {d.telegram ? 'on' : 'off'} · Mirror{' '}
-        {d.mirror ? 'on' : 'off'}
-      </p>
-      {(
-        [
-          ['monthly', month, reset],
-          ['daily', today, tomorrow],
-        ] as const
-      ).map(([k, x, when]) => {
-        const cap = Math.min(s.prefs[k], d.limits[k]) * 1e9,
-          used = x.held + x.spent
-        return (
-          <div key={k}>
-            <strong>
-              {k} · {money(x.spent)} settled · {money(x.held)} pending
-            </strong>
-            <progress className="w-full" aria-label={k} max={cap || 1} value={used} />
-            {money(Math.max(0, cap - used))} available of {money(cap)} · resets {when} SGT
-            {used >= cap * 0.8 && (
-              <p role="alert">{used >= cap ? 'Limit reached' : '80% budget warning'}</p>
-            )}
-          </div>
-        )
-      })}
-      <p>
-        Today · {today.attempts} / {attempts} attempts ·{' '}
-        {today.attempts >= attempts * 0.8 ? 'Near attempt limit · ' : ''} projected month-end at current
-        pace · {projection === null ? 'insufficient data' : money(projection)}
-      </p>
+    <section className="stack" aria-label="AI activity">
+      <h3>AI activity</h3>
       <div className="grid grid-cols-2 gap-2">
-        <input aria-label="From" type="date" value={from} onChange={(e) => start(e.target.value)} />
-        <input aria-label="To" type="date" value={to} onChange={(e) => end(e.target.value)} />
-        <Select aria-label="Feature" options={features} onChange={(e) => pick(e.target.value)}>
+        <label>
+          From
+          <input type="date" value={from} onChange={(e) => start(e.target.value)} />
+        </label>
+        <label>
+          To
+          <input type="date" value={to} onChange={(e) => end(e.target.value)} />
+        </label>
+        <Select aria-label="Feature" value={feature} onChange={(e) => pick(e.target.value)}>
           <option value="">All features</option>
+          {features.map((f) => (
+            <option value={f} key={f}>
+              {label(f)}
+            </option>
+          ))}
         </Select>
-        <Select aria-label="Model" options={models} onChange={(e) => choose(e.target.value)}>
+        <Select
+          aria-label="Model"
+          value={model}
+          options={models}
+          onChange={(e) => choose(e.target.value)}
+        >
           <option value="">All models</option>
         </Select>
       </div>
-      <p>
-        {money(t.spent)} · {t.attempts} attempts · {t.failed} failures · {t.retries} retries · {t.blocks}{' '}
-        blocked
-        <br />
-        {t.input} input ({t.cached} cached) · {t.output} output · {t.embedding} embedding tokens
-        <br />
-        Average organization cost per note · {t.notes ? money(organized / t.notes) : '—'}
-      </p>
-      {[...groups].map(([group, spent]) => (
-        <p key={group}>
-          {group} · {money(spent)}
-        </p>
-      ))}
+      {!valid ? (
+        <p role="alert">Choose a valid start and end date.</p>
+      ) : !groups.size ? (
+        <p className="usage-card text-muted">No AI requests match these filters.</p>
+      ) : (
+        <>
+          <dl className="usage-stats">
+            {Object.entries({
+              'Estimated cost': money(t.spent),
+              Attempts: t.attempts,
+              Failures: t.failed,
+              Retries: t.retries,
+              Blocked: t.blocks,
+              'Input tokens': t.input,
+              'Cached input': t.cached,
+              'Output tokens': t.output,
+              'Embedding tokens': t.embedding,
+            }).map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value.toLocaleString('en-US')}</dd>
+              </div>
+            ))}
+          </dl>
+          {t.notes > 0 && (
+            <p className="text-muted">Average per organization request · {money(organized / t.notes)}</p>
+          )}
+          <strong id="cost-title" className="mt-2">
+            Cost by feature and model
+          </strong>
+          <div className="usage-costs">
+            <table aria-labelledby="cost-title">
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col">Model</th>
+                  <th scope="col">Cost (USD)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...groups]
+                  .sort(([, a], [, b]) => b.spent - a.spent)
+                  .map(([key, group]) => (
+                    <tr key={key}>
+                      <th scope="row">{label(group.feature)}</th>
+                      <td>{group.model}</td>
+                      <td>{money(group.spent)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+          <details>
+            <summary>Daily trend</summary>
+            {[...daily]
+              .sort(([a], [b]) => b.localeCompare(a))
+              .map(([date, amount]) => (
+                <div className="usage-row" key={date}>
+                  {date}
+                  <progress aria-label={date} max={peak} value={amount} />
+                  {money(amount)}
+                </div>
+              ))}
+          </details>
+        </>
+      )}
       <details>
-        <summary>Daily trend</summary>
-        {Array.from(
-          { length: Math.max(0, Math.min(366, 1 + (Date.parse(to) - Date.parse(from)) / 86400000)) },
-          (_, i) => {
-            const date = day(Date.parse(from) + i * 86400000),
-              amount = daily.get(date) ?? 0
-            return (
-              <p key={date}>
-                {date} <progress aria-label={date} max={t.spent || 1} value={amount} /> {money(amount)}
-              </p>
-            )
-          },
-        )}
-      </details>
-      <details>
-        <summary>Routes & prices</summary>
+        <summary>Models and prices</summary>
         {Object.entries(d.routes).map(([k, m]) => (
-          <p key={k}>
-            {k} · {m}
-          </p>
+          <div key={k} className="usage-row">
+            <strong>{label(k)}</strong>
+            <span>{m || 'Not configured'}</span>
+          </div>
         ))}
+        <p className="text-muted mt-3">USD per million tokens</p>
         {d.prices.map((p) => (
-          <p key={p.version}>
-            {p.model} · {p.version} · {p.verified ? 'verified' : 'disabled'} · input / cached / output
-            USD per million · {p.input / 1000} / {p.cached / 1000} / {p.output / 1000}
-          </p>
+          <div className="usage-job" key={p.version}>
+            <div className="usage-row">
+              <strong>{p.model}</strong>
+              <span>{p.verified ? 'Verified' : 'Unverified'}</span>
+            </div>
+            <p className="text-muted">{p.version}</p>
+            <p>
+              Input ${p.input / 1000} · Cached ${p.cached / 1000} · Output ${p.output / 1000}
+            </p>
+          </div>
         ))}
       </details>
-    </>
+    </section>
   )
 }

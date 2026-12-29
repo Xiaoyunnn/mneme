@@ -1,3 +1,4 @@
+import { AsyncButton } from './async-button'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { allowed, type Note } from '../shared/core'
 import { state as s, send, api, sync, notify } from './store'
@@ -56,7 +57,7 @@ export function NoteActions({ note: n, label }: { note: Note; label: string }) {
         </button>
       )}
       {s.prefs.ai && allowed(s, n) && (
-        <button onClick={() => void requestAI('organize', [id])}>Organize with AI</button>
+        <AsyncButton onAction={() => requestAI('organize', [id])}>Organize with AI</AsyncButton>
       )}
     </Modal>
   )

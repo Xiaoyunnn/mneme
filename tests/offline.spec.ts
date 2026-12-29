@@ -1,6 +1,24 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { seed } from '../shared/seed'
 import { uid, dispatch, current, apply } from '../shared/core'
+async function signedIn(p: Page, owner: string) {
+  await p.addInitScript(
+    ({ owner }) => {
+      localStorage.setItem(
+        'sb-127-auth-token',
+        JSON.stringify({
+          access_token: 'fake',
+          refresh_token: 'fake',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id: owner, user_metadata: { full_name: 'Local Test' } },
+        }),
+      )
+      localStorage.setItem('trusted:' + owner, '1')
+    },
+    { owner },
+  )
+}
+
 test('production shell, offline edits, concurrent Telegram grade and ledger', async ({
   page: p,
   context,
@@ -20,21 +38,7 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
       body: 'Synthetic text',
     }),
   )
-  await p.addInitScript(
-    ({ owner }) => {
-      localStorage.setItem(
-        'sb-127-auth-token',
-        JSON.stringify({
-          access_token: 'fake',
-          refresh_token: 'fake',
-          expires_at: Math.floor(Date.now() / 1000) + 3600,
-          user: { id: owner, user_metadata: { full_name: 'Local Test' } },
-        }),
-      )
-      localStorage.setItem('trusted:' + owner, '1')
-    },
-    { owner },
-  )
+  await signedIn(p, owner)
   let models = 0
   await p.route('**/api/mneme', async (route) => {
     if (offline) return route.abort('internetdisconnected')
@@ -96,13 +100,15 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   await expect(dialog.getByText('Synthetic text')).toBeVisible()
   await expect(dialog.getByText('Download extracted text')).toHaveAttribute('download', file.name)
   await p.goto('http://127.0.0.1:5175/settings')
-  await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
+  const month = p.locator('.usage-budget').filter({ hasText: 'This month' })
+  await expect(month).toContainText('$0.0065 spent')
   await expect(p.locator('.settings.stack')).toHaveCSS('gap', '8px')
-  await expect(p.getByText('ask / Terra · $0.0065')).toBeVisible()
+  const cost = p.getByRole('row', { name: /Ask Mneme Terra/ })
+  await expect(cost).toContainText('$0.0065')
   await p.getByText('Daily trend').click()
   await expect(p.locator('details progress[value="6500000"]')).toHaveCount(1)
   await p.getByLabel('Model', { exact: true }).selectOption('Terra')
-  await expect(p.getByText('ask / Terra · $0.0065')).toBeVisible()
+  await expect(cost).toContainText('$0.0065')
   for (const width of [1440, 440, 320, 390]) {
     await p.setViewportSize({ width, height: 844 })
     const from = (await p.getByLabel('From', { exact: true }).boundingBox())!
@@ -114,7 +120,7 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
     expect(to.x + to.width).toBeCloseTo(field.x + field.width, 0)
     expect(to.x + to.width).toBeLessThan(width)
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await expect(p.getByText(/monthly · \$0.0065/)).toBeVisible()
+    await expect(month).toContainText('$0.0065 spent')
   }
   expect(models).toBe(0)
   await p.goto('http://127.0.0.1:5175/review')
@@ -151,4 +157,70 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   await expect.poll(() => s.notes.filter((n) => n.folder === 'Markets').length).toEqual(6)
   expect(s.events).toHaveLength(1)
   await expect(p.getByRole('status')).toContainText('Conflict')
+})
+
+test.describe('Settings requests', () => {
+  test.use({ serviceWorkers: 'block' })
+  test('locks the button until the request resolves or fails', async ({ page: p }) => {
+    await signedIn(p, uid())
+    const jobs = [
+      { key: 'first', kind: 'delivery', status: 'failed' },
+      { key: 'second', kind: 'telegram', status: 'failed' },
+    ]
+    let calls = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await p.route('**/api/mneme', async (route) => {
+      const { action } = route.request().postDataJSON()
+      if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
+      if (action === 'usage')
+        return route.fulfill({
+          json: {
+            server: false,
+            rows: [],
+            jobs,
+            prices: [],
+            routes: {},
+            limits: { monthly: 10, daily: 1, attempts: 100 },
+          },
+        })
+      if (action === 'retry') {
+        expect(route.request().postDataJSON().data).toEqual({ key: 'second' })
+        jobs[1].status = 'ready'
+        return route.fulfill({ json: true })
+      }
+      expect(action).toBe('delivery')
+      calls++
+      await gate
+      return calls === 1
+        ? route.fulfill({ status: 503, json: { error: 'Test service unavailable' } })
+        : route.fulfill({ json: true })
+    })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const button = p.getByRole('button', { name: 'Test delivery' })
+    await expect(button).toBeVisible()
+    await p.evaluate(() => document.fonts.ready)
+    const size = await button.boundingBox()
+    await button.click()
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveAttribute('aria-busy', 'true')
+    await expect(button).toHaveCSS('cursor', 'not-allowed')
+    expect(await button.evaluate((el) => getComputedStyle(el, '::before').content)).not.toBe('none')
+    expect((await button.boundingBox())!.width).toBe(size!.width)
+    await button.evaluate((el) => (el as HTMLButtonElement).click())
+    await expect.poll(() => calls).toBe(1)
+    release()
+    await expect(p.locator('.notice')).toContainText('Test service unavailable')
+    await expect(button).toBeEnabled()
+    await button.click()
+    await expect(p.locator('.notice')).toContainText('Delivery queued')
+    await expect(button).toBeEnabled()
+    expect(calls).toBe(2)
+    const job = p.getByRole('listitem').filter({ hasText: 'Telegram message' })
+    await job.getByRole('button', { name: 'Retry job' }).click()
+    await expect(job).toContainText('Queued')
+    await expect(p.getByRole('button', { name: 'Retry job' })).toHaveCount(1)
+  })
 })

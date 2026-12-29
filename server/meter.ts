@@ -1,3 +1,4 @@
+import { ModelRequestError } from './job-errors'
 import { z } from 'zod'
 import type { Kind, State } from '../shared/core'
 import { env, enabled, hash, type Feature, type Store } from './db'
@@ -51,7 +52,10 @@ export const openAI: Provider = async (body, embedding) => {
       redirect: 'error',
     },
   )
-  if (!response.ok) throw Error('Provider unavailable')
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null)
+    throw new ModelRequestError(response.status, failure?.error?.code)
+  }
   const data = await response.json(),
     usage = data.usage
   return {
@@ -163,8 +167,9 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
       let result: Result
       try {
         result = await provider(body, embedding)
-      } catch {
+      } catch (error) {
         if (attempt < retries) continue
+        if (error instanceof ModelRequestError) throw error
         throw Error('Model unavailable · use keyword search or manual editing')
       }
       const { i, c, u, r } = result

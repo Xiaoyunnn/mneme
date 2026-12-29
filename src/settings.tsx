@@ -1,6 +1,6 @@
 import { UsagePanel } from './usage'
 import { Portable } from './portable'
-import { SettingsAction } from './settings-action'
+import { AsyncButton } from './async-button'
 import { Checkbox, CommaListField } from './components/ui/fields'
 import { useEffect } from 'react'
 import {
@@ -68,9 +68,9 @@ export default function Settings() {
   return (
     <main className="page stack settings">
       <h1>Settings</h1>
-      <button className="soft" onClick={() => void sync()}>
+      <AsyncButton className="soft" onAction={sync}>
         {status} · Sync now
-      </button>
+      </AsyncButton>
       {conflicts.map((x) => (
         <div className="stack" key={x.key}>
           <pre>{JSON.stringify(x.action, null, 2)}</pre>
@@ -117,14 +117,14 @@ export default function Settings() {
         />
       </label>
       {telegramOptions.map(renderPreference)}
-      <SettingsAction
+      <AsyncButton
         onAction={async () => {
           await api('delivery')
           notify('Delivery queued')
         }}
       >
         Test delivery
-      </SettingsAction>
+      </AsyncButton>
       <h2>Source ingestion</h2>
       <p>
         For Quick Capture and Telegram. Website extraction visits the first link. Images and scanned
@@ -152,9 +152,9 @@ export default function Settings() {
       ))}
       <UsagePanel />
       <Portable />
-      <button className="danger" onClick={logout}>
+      <AsyncButton className="danger" onAction={logout}>
         Sign out
-      </button>
+      </AsyncButton>
     </main>
   )
 }

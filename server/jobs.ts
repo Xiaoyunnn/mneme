@@ -1,3 +1,4 @@
+import { jobError } from './job-errors'
 import { connection, production, env, enqueue, type Store } from './db'
 import { assets } from '../shared/portable'
 import { completion, processExtraction, type Extraction } from './ingest'
@@ -80,12 +81,7 @@ export async function drain(store: Store, limit = 4) {
         )
       update = {
         status: retry ? 'ready' : 'failed',
-        error:
-          /^(block (daily|monthly|attempts)|Verify (model|vision) pricing|Scan needs OCR|PDF (page|text) limit|Source text limit|No readable article|No readable PDF text|Vision model unavailable)$/.test(
-            msg.split(' · ')[0],
-          )
-            ? msg.split(' · ')[0]
-            : 'Processing failed',
+        error: jobError(e),
         lease: new Date(Date.now() + 60000).toISOString(),
       }
     }

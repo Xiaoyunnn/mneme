@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { config as clock } from '../netlify/functions/clock'
 import assert from 'node:assert/strict'
 import { daily, receive, callback, valid, deliver } from '../server/telegram'
 import { seed } from '../shared/seed'
@@ -21,6 +22,16 @@ import {
 } from '../shared/core'
 import { type Store, type Work } from '../server/db'
 const now = Date.parse('2026-12-28T00:00Z')
+test('Netlify checks every ten minutes and queues a single daily delivery key', () => {
+  assert.equal(clock.schedule, '*/10 * * * *')
+  const s = seed(now)
+  s.prefs.telegram = s.prefs.delivery = true
+  s.prefs.time = '08:07'
+  assert.deepEqual(daily(s, now), [])
+  const first = daily(s, now + 10 * 60000)
+  assert.equal(first.length, 1)
+  assert.equal(daily(s, now + 20 * 60000)[0].key, first[0].key)
+})
 test('Singapore morning, quiet day, duplicate dispatch and offline replay', () => {
   const s = seed(now)
   s.prefs.telegram = s.prefs.delivery = true

@@ -1714,3 +1714,234 @@ form:not(.capture, .stack) {
     scroll-behavior: auto !important;
   }
 }
+
+.usage {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 28px;
+}
+.usage h2 {
+  margin-top: 0;
+}
+.usage h3 {
+  font:
+    1.125rem Lora,
+    serif;
+  margin-top: 14px;
+}
+.usage-services,
+.usage-row {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.usage-services {
+  margin: 4px 0;
+  gap: 6px 16px;
+  color: var(--muted);
+}
+.usage-services span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--border);
+}
+.usage-services [data-on='true']::before {
+  background: var(--primary);
+}
+.usage-card,
+.usage-stats {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 12px;
+  padding: 14px;
+}
+.usage-row {
+  justify-content: space-between;
+  padding-block: 3px;
+}
+.usage-row > :first-child {
+  flex: 1 1 auto;
+}
+.usage-job .usage-row > strong {
+  flex: 1;
+}
+.usage-card > .usage-row > span:has(b) {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  flex-grow: 0;
+}
+.usage-row b {
+  white-space: nowrap;
+}
+.usage-card > .usage-row:last-child {
+  padding-bottom: 0;
+}
+.usage-budget {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.usage-budget strong {
+  font-size: 1rem;
+}
+.usage-track {
+  display: flex;
+  background: var(--sidebar);
+  height: 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 5px 0;
+}
+.usage-track span {
+  background: var(--primary);
+  flex-shrink: 0;
+}
+.usage-track span + span {
+  background: #d69b44;
+}
+.usage-job + .usage-job {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.usage-job button {
+  margin-top: 8px;
+}
+.usage-demo,
+.usage-tag {
+  background: var(--soft);
+  color: var(--primary);
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.usage-tag {
+  padding: 2px 9px;
+  font-size: 0.8125rem;
+  font-weight: bold;
+  border-radius: 20px;
+}
+.usage-tag[data-state='ready'] {
+  background: var(--sidebar);
+  color: var(--muted);
+}
+.usage-tag[data-state='failed'],
+.usage [role='alert'] {
+  color: #88291b;
+  background: #fce8df;
+}
+.usage-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 6px;
+}
+.usage-stats dt {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.usage-stats dd {
+  font-weight: bold;
+  font-size: 1rem;
+}
+.usage summary {
+  display: list-item;
+  list-style: revert;
+  font:
+    bold 1rem DMSans,
+    sans-serif;
+  letter-spacing: normal;
+  margin: 0;
+  padding-block: 8px;
+}
+.usage details[open] summary {
+  margin-bottom: 6px;
+}
+.usage progress {
+  flex: 1;
+  accent-color: var(--primary);
+  height: 8px;
+}
+@media (max-width: 380px) {
+  .usage-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Leave the label in the layout and accessibility tree while the request runs. */
+button[aria-busy='true']:disabled {
+  position: relative;
+  cursor: not-allowed;
+  opacity: 0.62;
+  color: transparent !important;
+  pointer-events: auto;
+}
+button[aria-busy='true'] > svg {
+  visibility: hidden;
+}
+button[aria-busy='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--primary);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: request-spin 0.75s linear infinite;
+}
+:is(.settings button:not(.soft), button.primary)[aria-busy='true']::before {
+  border-color: white transparent white white;
+}
+@keyframes request-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy='true']::before {
+    animation: none;
+  }
+}
+
+.usage-costs {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.usage-costs table {
+  width: 100%;
+  text-align: left;
+}
+.usage-costs thead {
+  color: white;
+  background: #135852;
+}
+.usage-costs :is(th, td) {
+  padding: 10px clamp(7px, 2.5vw, 14px);
+  text-align: inherit;
+}
+.usage-costs tbody tr + tr > * {
+  border-top: 1px solid var(--border);
+}
+.usage-costs tbody th {
+  font-weight: 400;
+}
+.usage-costs tr > :last-child {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+  font-weight: 700;
+}
+@media (max-width: 380px) {
+  .usage-costs {
+    font-size: 0.8125rem;
+  }
+}

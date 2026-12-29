@@ -292,6 +292,24 @@ test('mixed PDF keeps page references and OCR checkpoints with a verified image 
   assert.equal(f.state.captures[0].raw, '')
   assert.equal(f.state.captures[0].files[0].id, file.id)
 })
+test('Telegram confirms Inbox saves without AI or completion notices and links to the note', async () => {
+  const s = empty()
+  s.prefs.telegram = true
+  for (const text of ['一个想法', '/save A thought']) {
+    const work: Work[] = []
+    const update = { update_id: 1, message: { date: 123, text } } as unknown as Parameters<typeof receive>[1]
+    const f = fixture(receive(s, update, work, 'bot'))
+    const replies: string[] = []
+    const api = {
+      sendMessage: async (_chat: string, message: string, options: unknown) => {
+        replies.push(message)
+        assert.ok(JSON.stringify(options).includes('/library/' + f.state.notes[0].id))
+      },
+    } as unknown as Parameters<typeof deliver>[2]
+    await deliver(f.store, work[0].payload as Payload, api, 'fake')
+    assert.deepEqual(replies, ['Saved to Inbox'])
+  }
+})
 test('Telegram photo and caption use metered vision and optional completion messages', async () => {
   const bytes = createCanvas(100, 80).toBuffer('image/jpeg', 90)
   const s = empty()
@@ -322,7 +340,7 @@ test('Telegram photo and caption use metered vision and optional completion mess
     'fake',
     async () => new Response(new Uint8Array(bytes)),
   )
-  assert.match(messages[0], /Saved with attachment/)
+  assert.equal(messages[0], 'Saved to Inbox with attachment · Processing queued')
   assert.equal(f.work[0].kind, 'extract')
   await processExtraction(
     f.store,

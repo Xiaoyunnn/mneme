@@ -1,5 +1,5 @@
 import { FileField, Select } from './components/ui/fields'
-import { SettingsAction } from './settings-action'
+import { AsyncButton } from './async-button'
 import { useState } from 'react'
 import type { previewVault } from './archive'
 import { state as s, demo, notify, api } from './store'
@@ -12,6 +12,7 @@ function save(name: string, blob: Blob) {
 }
 export function Portable() {
   const [preview, set] = useState<ReturnType<typeof previewVault>>(),
+    [importing, setImporting] = useState(false),
     [message, report] = useState(''),
     [backup, choose] = useState<File>(),
     [zip, select] = useState<File>()
@@ -21,7 +22,7 @@ export function Portable() {
       await fn()
       report('Done')
     } catch (e) {
-      report((e as Error).message)
+      report(e instanceof Error ? e.message : 'Unable to complete the file operation.')
     }
   }
   async function load(f: File) {
@@ -54,7 +55,10 @@ export function Portable() {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void attempt(() => commit(new FormData(e.currentTarget)))
+            if (importing) return
+            setImporting(true)
+            const form = new FormData(e.currentTarget)
+            void attempt(() => commit(form)).finally(() => setImporting(false))
           }}
         >
           <strong>
@@ -75,40 +79,42 @@ export function Portable() {
             </label>
           ))}
           <pre>{[...preview.ignored, ...preview.warnings].join('\n')}</pre>
-          <button className="primary">Import selected</button>
+          <button className="primary" disabled={importing} aria-busy={importing}>
+            Import selected
+          </button>
         </form>
       )}
       <div className="backup-actions">
-        <button
-          onClick={() =>
-            void attempt(async () => {
+        <AsyncButton
+          onAction={() =>
+            attempt(async () => {
               const { exportVault } = await import('./archive')
               save('Mneme.zip', await exportVault())
             })
           }
         >
           Export Markdown ZIP
-        </button>
+        </AsyncButton>
         <button onClick={() => save('Mneme.json', new Blob([JSON.stringify({ version: 1, state: s })]))}>
           Export JSON backup
         </button>
       </div>
       <FileField label="Restore JSON" accept=".json" onFiles={([file]) => choose(file)} />
       <FileField label="Companion ZIP" accept=".zip" onFiles={([file]) => select(file)} />
-      <button onClick={() => void attempt(restore)}>Restore backup</button>
+      <AsyncButton onAction={() => attempt(restore)}>Restore backup</AsyncButton>
       <p role="status">{message}</p>
       <div className="backup-actions">
-        <SettingsAction
+        <AsyncButton
           onAction={async () => {
             const token = await api<string>('token', {})
             prompt('Copy this read-only mirror token now', token)
           }}
         >
           Issue or rotate mirror token
-        </SettingsAction>
-        <SettingsAction onAction={async () => notify(await api<string>('token', { revoke: true }))}>
+        </AsyncButton>
+        <AsyncButton onAction={async () => notify(await api<string>('token', { revoke: true }))}>
           Revoke mirror token
-        </SettingsAction>
+        </AsyncButton>
       </div>
     </section>
   )

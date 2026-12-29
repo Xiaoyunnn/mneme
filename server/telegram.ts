@@ -187,13 +187,16 @@ export async function deliver(
   if (p.cmd === 'saved') {
     const n = note(s, p.id)
     if (!n || n.status !== 'active') return
+    const saved = 'Saved to ' + n.folder
     let processing = p.processing
     if (p.file && !n.files.some((x) => x.id === p.id)) {
       const f = p.file
-      if (f.size && f.size > 4000000) return say('Saved text. File exceeds the 4 MB limit.')
+      const rejected = (reason: string) =>
+        say((n.body.trim() ? 'Caption saved to ' + n.folder + '. ' : '') + reason, open(n.id))
+      if (f.size && f.size > 4000000) return rejected('File exceeds the 4 MB limit.')
       const remote = await api.getFile(f.ref)
       if (!remote.file_path || !remote.file_size || remote.file_size > 4000000)
-        return say('File unavailable.')
+        return rejected('File unavailable.')
       const res = await download(
         'https://api.telegram.org/file/bot' + env.TELEGRAM_BOT_TOKEN + '/' + remote.file_path,
         { redirect: 'error', signal: AbortSignal.timeout(10000) },
@@ -206,7 +209,7 @@ export async function deliver(
           ? !bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))
           : !matchesImage(bytes, f.mime))
       )
-        return say('Unsupported file.')
+        return rejected('Unsupported file.')
       const file = {
         id: p.id,
         name: p.id + extensions[f.mime],
@@ -235,7 +238,7 @@ export async function deliver(
       rev++
     }
     return say(
-      'Saved' + (p.file ? ' with attachment' : '') + (processing ? ' · Processing queued' : ''),
+      saved + (p.file ? ' with attachment' : '') + (processing ? ' · Processing queued' : ''),
       open(n.id),
     )
   }

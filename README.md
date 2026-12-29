@@ -55,7 +55,7 @@ order by lease desc
 limit 5;
 ```
 
-The lease is a scheduling timestamp and can be in the future. If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 15-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
+The lease is a scheduling timestamp and can be in the future. If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
 
 ## Work with notes in Codex
 

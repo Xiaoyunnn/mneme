@@ -17,6 +17,7 @@ export default function Ask() {
       <form
         onSubmit={async (e) => {
           e.preventDefault()
+          if (loading) return
           wait(true)
           try {
             show(await api('ask', { q, advanced, id: params.get('note') }))
@@ -44,8 +45,8 @@ export default function Ask() {
         ) : (
           <p>AI is off. Search returns matching passages.</p>
         )}
-        <button className="primary" disabled={loading}>
-          {loading ? 'Searching…' : 'Ask'}
+        <button className="primary" aria-busy={loading} disabled={loading}>
+          Ask
         </button>
       </form>
       {result && (
