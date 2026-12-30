@@ -182,8 +182,7 @@ summary:not(.related-toggle):hover,
   color: var(--primary);
   background-color: var(--soft);
 }
-.primary,
-.primary:hover {
+.primary {
   background: #135852;
   color: white;
   padding: 0 20px;
@@ -193,6 +192,7 @@ summary:not(.related-toggle):hover,
 }
 .primary:hover {
   background: #0a4844;
+  color: white;
 }
 .soft,
 b {
@@ -1234,6 +1234,8 @@ summary {
   margin: 0;
 }
 .suggestion-pager {
+  /* Keep the screen reader label inside the scrolling note. */
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -1304,8 +1306,7 @@ summary {
   gap: 8px;
   margin-top: 18px;
 }
-.suggestion-actions button,
-.suggestion-actions button:hover {
+.suggestion-actions button {
   width: 100%;
   padding: 6px;
   font-size: 0.9rem;

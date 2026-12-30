@@ -213,6 +213,35 @@ test('Markdown spacing and long code stay within the note reader', async ({ page
     expect(await body.locator('pre').evaluate((el: HTMLElement | SVGElement) => el.scrollWidth > el.clientWidth)).toBe(true)
   }
 })
+test('Create a card keeps its size and position on hover', async ({ page: p }: PageFixture) => {
+  await p.goto('/library/06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18')
+  const create = p.getByRole('link', { name: 'Create a card' })
+  for (const width of [1440, 390, 320]) {
+    await p.setViewportSize({ width, height: 800 })
+    await p.mouse.move(0, 0)
+    await create.scrollIntoViewIfNeeded()
+    const before = await create.boundingBox()
+    await create.hover()
+    await expect(create).toHaveCSS('background-color', 'rgb(10, 72, 68)')
+    expect(await create.boundingBox()).toEqual(before)
+  }
+})
+test('Long notes with suggestions scroll inside the reader without moving the Library', async ({ page: p }: PageFixture) => {
+  await p.goto('/library/06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18?folder=Trading')
+  const reader = p.locator('.reader')
+  const pager = reader.getByRole('button', { name: 'Next suggestion' })
+  await expect(pager).toBeVisible()
+  for (const width of [1440, 390]) {
+    await p.setViewportSize({ width, height: 720 })
+    await reader.evaluate((el: HTMLElement) => {
+      el.scrollTop = el.scrollHeight
+      window.scrollTo(0, document.documentElement.scrollHeight)
+    })
+    expect(await reader.evaluate((el: HTMLElement) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await p.evaluate(() => window.scrollY)).toBe(0)
+    await expect(pager).toBeInViewport()
+  }
+})
 test('Demo suggestions compare three passages and remember dismissals', async ({ page: p }: PageFixture) => {
   await p.goto('/library/06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18')
   const panel = p.getByRole('region', { name: 'Suggested connections' })
