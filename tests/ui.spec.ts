@@ -217,8 +217,18 @@ test('Related notes shows regular links and disappears for unlinked notes', asyn
   const title = 'Trading sessions and date boundaries'
   await expect(related).toHaveText(title)
   await expect(related).toHaveCSS('font-weight', '400')
+  const chevron = heading.locator('svg')
+  await heading.hover()
+  await expect(heading).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)')
+  await heading.click()
+  await expect(related).toBeHidden()
+  await expect(chevron).toHaveCSS('transform', 'none')
+  await heading.press('Enter')
+  await expect(related).toBeVisible()
   await related.click()
   await expect(p.locator('.reader h1')).toHaveText(title)
+  if (await p.locator('.list').isHidden()) await p.getByRole('link', { name: 'Back', exact: true }).click()
   const unlinked = 'ClickHouse: deduplicating market data'
   await p.locator('.list').getByText(unlinked).click()
   await expect(p.locator('.reader h1')).toHaveText(unlinked)

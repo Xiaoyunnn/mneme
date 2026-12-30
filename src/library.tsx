@@ -577,7 +577,10 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
             <Content n={n} />
             {links.length > 0 && (
               <details open>
-                <summary>Related notes</summary>
+                <summary className="related-toggle">
+                  Related notes
+                  <ChevronRight aria-hidden="true" />
+                </summary>
                 {links.map((m) => (
                   <Link key={m.id} to={withCollection(url(m))}>
                     <Link2 />

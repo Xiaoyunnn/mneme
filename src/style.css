@@ -176,7 +176,7 @@ svg {
 }
 button:where(:enabled):hover,
 a:hover,
-summary:hover,
+summary:not(.related-toggle):hover,
 .capture label:hover,
 .list header label:hover {
   color: var(--primary);
@@ -980,6 +980,17 @@ time,
 }
 .reader details a {
   font-weight: 400;
+}
+.related-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.related-toggle::-webkit-details-marker {
+  display: none;
+}
+details[open] > .related-toggle svg {
+  transform: rotate(90deg);
 }
 .note-editor header span,
 .note-editor footer span {
