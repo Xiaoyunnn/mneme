@@ -241,6 +241,7 @@ test.describe('Settings requests', () => {
     const list = p.getByRole('region', { name: 'Background jobs' })
     await expect(list).toContainText('Retry to check for a saved embedding')
     await expect(list).toContainText('Organization was already requested')
+    await expect(list).toContainText('Retry job checks for a saved result first')
     await expect(list).toContainText('exceed the daily AI budget')
     await expect(list).toContainText('exceed the monthly AI budget')
     await expect(list).toContainText('former daily request limit')

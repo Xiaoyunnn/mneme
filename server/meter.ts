@@ -1,5 +1,5 @@
-import { cachedResponse, recoverRequest } from './ai-cache'
-import { IndexTargetChanged, ModelRequestError } from './job-errors'
+import { cachedResponse, checkManualRetry, recoverRequest } from './ai-cache'
+import { IndexTargetChanged, ModelRequestError, ReservationConflict } from './job-errors'
 import { z } from 'zod'
 import { allowed, note, type Kind, type Note, type State } from '../shared/core'
 import { env, enabled, hash, type Feature, type Store } from './db'
@@ -114,7 +114,13 @@ export function meter(
   s: State,
   rev: number,
   provider: Provider = openAI,
-  checks: { indexTarget?: IndexTarget; organization?: (latest: State, revision: number) => void } = {},
+  checks: {
+    indexTarget?: IndexTarget
+    organization?: (latest: State, revision: number) => void
+    manualRetry?: string
+    previousKey?: string
+    rememberKey?: (key: string) => Promise<void>
+  } = {},
 ) {
   let snapshot = { s, rev }
   return async function run<T>(
@@ -166,6 +172,7 @@ export function meter(
     // Search embeddings and other requests still require the original snapshot.
     const target = embedding && feature === 'index' ? checks.indexTarget : undefined
     const organization = feature === 'organize' ? checks.organization : undefined
+    const manual = organization && checks.manualRetry
     async function guard() {
       const latest = await store.read(snapshot)
       if (target) checkIndexTarget(latest.s, target, s.epoch)
@@ -211,7 +218,13 @@ export function meter(
       let expected = attempt === 0 ? checked : await guard()
       for (let conflict = 0; conflict < 3; conflict++) {
         const key = keyFor(expected)
-        const k = key + '-' + attempt
+        if (manual) {
+          if (checks.previousKey && checks.previousKey !== key)
+            await checkManualRetry(store, checks.previousKey)
+          await checkManualRetry(store, key)
+        }
+        if (organization && !attempt) await checks.rememberKey?.(key)
+        const k = manual ? key + '-manual-' + manual + '-0' : key + '-' + attempt
         const status = await store.rpc<string>('reserve', {
           k,
           f: feature,
@@ -239,10 +252,16 @@ export function meter(
         organization ? 'Library changed during organization' : 'Library changed during indexing',
       )
     }
-    const retries = Math.max(0, Math.min(2, Number(env.AI_MAX_RETRIES ?? 2)))
+    const retries = manual ? 0 : Math.max(0, Math.min(2, Number(env.AI_MAX_RETRIES ?? 2)))
     for (let attempt = 0; attempt <= retries; attempt++) {
       const { k, key, status } = await reserve(attempt)
       if (status === 'duplicate') {
+        if (manual) {
+          const saved = await cachedResponse(store, key)
+          await guard()
+          if (saved !== undefined) return schema.parse(saved)
+          throw new ReservationConflict('failed', 'organize')
+        }
         const request =
           feature === 'organize'
             ? ({ feature } as const)
@@ -253,6 +272,9 @@ export function meter(
         return schema.parse(result)
       }
       try {
+        // Close the gap between the first ledger read and the budget lock.
+        // A competing reservation must stop this dispatch even if it just arrived.
+        if (manual) await checkManualRetry(store, key, k)
         await guard()
       } catch (error) {
         // No provider request has left the worker, so this hold is safe to release.

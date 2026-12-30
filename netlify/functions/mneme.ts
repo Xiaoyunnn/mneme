@@ -12,7 +12,7 @@ import {
   schema,
   active,
 } from '../../shared/core'
-import { ask, evaluate, search } from '../../server/ai'
+import { ask, evaluate, search, manualOrganizationRetry, type AIJob } from '../../server/ai'
 import { meter, limits, routes } from '../../server/meter'
 import { reservationGraceMs } from '../../server/ai-cache'
 import {
@@ -166,7 +166,12 @@ export default async function handler(req: Request) {
         .eq('key', key)
         .maybeSingle()
       if (lookupError || !failed?.payload) return json({ error: 'Job unavailable' }, 409)
-      const payload = failed.payload
+      let payload = failed.payload
+      if (failed.kind === 'ai' && payload.f === 'organize') {
+        payload = manualOrganizationRetry(s, payload as AIJob)
+        if (!payload)
+          return json({ error: 'Check AI permissions and run Organize with AI on the current note version.' }, 409)
+      }
       if (failed.kind === 'extract') {
         const task = payload as Extraction
         if (task.epoch !== s.epoch) {

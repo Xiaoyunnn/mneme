@@ -238,6 +238,8 @@ In **Settings → AI usage**, refresh and expand **Unresolved reservations**. Th
 
 Settlement does not restore a missing model response or reset the request retry limit. Retrying or deleting a job cannot clear a hold. Retries incur separate reservations. The application limit excludes taxes, other clients using the key and provider corrections. Warnings begin at 80%.
 
+For a failed **Organize note** job, **Retry job** can authorize a fresh, budgeted attempt after earlier matching holds are resolved. The worker first checks the response cache and waits for recent settlements. Each explicit retry has a unique ID retained across worker restarts. The original ledger rows remain intact. Automatic retries keep their existing limits.
+
 For semantic indexing, a duplicate reservation triggers a lookup of the original attempt and both embedding caches. A recent pending or settled attempt without a saved result waits for the queue's next check. The waiting period is 90 seconds from reservation or `AI_TIMEOUT_MS` plus 30 seconds, whichever is longer. After that period, a worker can reserve the next attempt under `AI_MAX_RETRIES` (default 2, maximum 2). A confirmed failure can use that next attempt immediately. Job retries do not reset these attempt numbers. A second provider call can incur a second charge. Existing failed jobs require **Retry job** after deployment.
 
 ```sql

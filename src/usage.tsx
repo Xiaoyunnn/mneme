@@ -377,7 +377,7 @@ function jobMessage(job: Job) {
       return 'The former daily request limit blocked this job. Retry to continue within your budget.'
     case 'duplicate':
       if (job.feature === 'organize')
-        return 'Organization was already requested. Retry to check for a saved result. A new attempt may incur a charge.'
+        return 'Organization was already requested.'
       if (job.feature === 'index')
         return 'This passage was already requested. Retry to check for a saved embedding and resume indexing.'
   }
@@ -495,6 +495,11 @@ function Jobs({
                   </div>
                   {title && <p>{title}</p>}
                   <JobDetails job={j} />
+                  {j.status === 'failed' && j.feature === 'organize' && (
+                    <p className="text-muted">
+                      Retry job checks for a saved result first. A new request may incur a charge.
+                    </p>
+                  )}
                   {j.status === 'failed' && <FailedJobActions jobKey={j.key} update={update} />}
                 </li>
               )

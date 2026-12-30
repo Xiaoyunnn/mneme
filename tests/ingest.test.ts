@@ -20,7 +20,7 @@ import { prepare } from '../scripts/initial-import'
 import { article } from '../server/extract/web'
 import { readPdf } from '../server/extract/pdf'
 import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
-import { chunks, processAI, type AIJob } from '../server/ai'
+import { chunks, manualOrganizationRetry, processAI, type AIJob } from '../server/ai'
 import { meter, type Provider, routes, vector } from '../server/meter'
 import { EmbeddingConflict, IndexTargetChanged, jobError } from '../server/job-errors'
 import { drain } from '../server/jobs'
@@ -1183,6 +1183,137 @@ test('Organize stops when a merged source is restricted before dispatch or durin
     assert.equal(f.settled, f.reservations.length)
     assert.deepEqual(note(f.state, n.id), n)
     assert.equal(f.work.length, 0)
+  }
+})
+
+test('Only a current permitted organization job can receive a manual retry ID', () => {
+  const { merged, n, extra, task } = mergedOrganization()
+  const retry = manualOrganizationRetry(merged, task)!
+  assert(retry.manualRetry)
+  assert.notEqual(manualOrganizationRetry(merged, retry)?.manualRetry, retry.manualRetry)
+  assert.equal(task.manualRetry, undefined)
+  assert.equal(manualOrganizationRetry(merged, { ...task, f: 'index' }), undefined)
+  assert.equal(manualOrganizationRetry(merged, { ...task, epoch: task.epoch + 1 }), undefined)
+  assert.equal(manualOrganizationRetry(merged, { ...task, versions: [n.v - 1] }), undefined)
+  note(merged, extra)!.allow = false
+  assert.equal(manualOrganizationRetry(merged, task), undefined)
+})
+
+test('Manual Organize uses one fresh reservation after exhaustion and fails closed on conflicts', async (t: test.TestContext) => {
+  const originalRetries = process.env.AI_MAX_RETRIES
+  process.env.AI_MAX_RETRIES = '2'
+  t.after(() => {
+    process.env.AI_MAX_RETRIES = originalRetries
+  })
+  for (const scenario of [
+    'failed',
+    'cached',
+    'pending',
+    'previous',
+    'race',
+    'saving',
+    'offline',
+    'block daily',
+    'block monthly',
+    'duplicate',
+    'revoked',
+  ]) {
+    const { s, task, organized } = wikiFixture()
+    const f = fixture(s)
+    const retry = manualOrganizationRetry(s, task)!
+    if (scenario === 'previous') retry.organizationKey = 'old'
+    const keys: string[] = []
+    const exhausted: string[] = []
+    const writes: string[] = []
+    let calls = 0
+    const store = {
+      ...f.store,
+      db: {
+        ...f.store.db,
+        from: (table: string) => {
+          if (table === 'prices') return f.store.db.from(table)
+          let pattern = '',
+            excluded = ''
+          const query = {
+            select: () => query,
+            eq: (name: string, value: string) => {
+              if (name === 'owner') assert.equal(value, f.store.o)
+              if (name === 'feature') assert.equal(value, 'organize')
+              return query
+            },
+            like: (name: string, value: string) => {
+              assert.equal(name, 'key')
+              if (exhausted.length) assert.equal(value, exhausted[0].slice(0, -1) + '%')
+              pattern = value
+              return query
+            },
+            neq: (_name: string, value: string) => {
+              excluded = value
+              return query
+            },
+            or: (filter: string) => {
+              assert.match(filter, /held.gt.0,status.eq.pending/)
+              return query
+            },
+            limit: () => {
+              assert.equal(table, 'ledger')
+              assert.match(pattern, /-%$/)
+              if (excluded) assert.equal(excluded, keys[0])
+              if (scenario === 'offline') return { error: true }
+              if (scenario === 'saving') return { data: [{ status: 'settled', held: 0 }] }
+              if (scenario === 'pending' || pattern === 'old-%' || (scenario === 'race' && excluded))
+                return { data: [{ status: 'pending', held: 100 }] }
+              return { data: [] }
+            },
+            maybeSingle: () => {
+              if (table === 'ledger') return { data: { status: 'failed', held: 0 } }
+              return { data: scenario === 'cached' ? { value: organized } : null }
+            },
+            upsert: () => ({}),
+          }
+          return query
+        },
+      },
+      rpc: async (fn: string, args: { k: string; failed: boolean; bound: number }) => {
+        if (fn === 'reserve') {
+          if (!args.k.includes('-manual-')) {
+            exhausted.push(args.k)
+            return 'duplicate'
+          }
+          keys.push(args.k)
+          assert(args.bound > 0)
+          if (scenario.startsWith('block') || scenario === 'duplicate') return scenario
+          if (scenario === 'revoked') await f.store.commit(1, { ...s, epoch: s.epoch + 1 })
+        }
+        if (fn === 'settle') {
+          assert.equal(args.failed, scenario !== 'failed')
+          writes.push(args.k)
+        }
+        return f.store.rpc(fn, args)
+      },
+    } as unknown as Store
+    if (scenario === 'failed') {
+      await assert.rejects(processAI(store, task, provider(organized)), /Retry limit reached/)
+      assert.equal(exhausted.length, 3)
+    }
+    const run = processAI(store, retry, async (body, embedding) => {
+      calls++
+      return provider(organized)(body, embedding)
+    })
+    if (scenario === 'failed' || scenario === 'cached') await run
+    else
+      await assert.rejects(
+        run,
+        /unsettled|Waiting|Database unavailable|block|Retry limit|version changed/,
+      )
+    assert.equal(calls, scenario === 'failed' ? 1 : 0, scenario)
+    assert.equal(f.state.notes[0].v, ['cached', 'failed'].includes(scenario) ? 2 : 1)
+    assert.equal(
+      keys.length,
+      ['cached', 'pending', 'previous', 'saving', 'offline'].includes(scenario) ? 0 : 1,
+    )
+    if (keys.length) assert(keys[0].endsWith('-manual-' + retry.manualRetry + '-0'))
+    assert.deepEqual(writes, ['failed', 'race', 'revoked'].includes(scenario) ? keys : [])
   }
 })
 

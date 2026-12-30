@@ -3,6 +3,27 @@ import { EmbeddingConflict, ReservationConflict } from './job-errors'
 
 export const reservationGraceMs = () => Math.max(90_000, Number(env.AI_TIMEOUT_MS || 12000) + 30_000)
 
+// Include every normal and manual attempt for this exact request. A timeout
+// alone never proves the provider did not bill an earlier attempt.
+export async function checkManualRetry(store: Store, key: string, ownReservation?: string) {
+  const since = new Date(Date.now() - reservationGraceMs()).toISOString()
+  const query = store.db
+    .from('ledger')
+    .select('status,held')
+    .eq('owner', store.o)
+    .eq('feature', 'organize')
+    .like('key', key + '-%')
+    .or(`held.gt.0,status.eq.pending,and(status.eq.settled,at.gt."${since}")`)
+  if (ownReservation) query.neq('key', ownReservation)
+  const { data, error } = await query.limit(1)
+  if (error || !data) throw Error('Database unavailable')
+  if (data.length) {
+    if (data[0].status === 'settled' && !data[0].held)
+      throw new ReservationConflict('saving', 'organize')
+    throw new ReservationConflict('unresolved', 'organize')
+  }
+}
+
 export async function cachedResponse(store: Store, key: string): Promise<unknown> {
   const { data, error } = await store.db
     .from('responses')

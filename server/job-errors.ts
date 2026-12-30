@@ -108,6 +108,7 @@ export class SourcePreservationError extends Error {
 }
 
 const embeddingMessages = {
+  unresolved: 'An earlier embedding request is still unsettled. Check AI usage.',
   pending: 'A recent request for this passage is still pending.',
   saving: 'Waiting for another worker to save this passage’s embedding.',
   stale: 'An earlier embedding request is still unsettled. Retry limit reached. Check AI usage.',
@@ -116,6 +117,8 @@ const embeddingMessages = {
 }
 
 const organizeMessages = {
+  unresolved:
+    'An earlier organization request is still unsettled. Check Unresolved reservations in AI usage before retrying.',
   pending: 'An earlier organization request is still pending. Check AI usage before retrying.',
   saving: 'Waiting for another worker to save the organization result.',
   stale: 'An organization request is still unsettled. Retry limit reached. Check AI usage.',

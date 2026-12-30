@@ -503,6 +503,8 @@ function typeEvidence(n: Note) {
 }
 
 export type AIJob = {
+  manualRetry?: string
+  organizationKey?: string
   repair?: { reason: SourcePreservationError['reason']; conservative: boolean }
   cursor?: IndexCursor
   digest?: Digest
@@ -513,6 +515,18 @@ export type AIJob = {
   f: Feature
   advanced: boolean
 }
+
+// Only the authenticated failed-to-ready transition issues a new retry ID.
+// Queue redelivery and lease recovery retain the same ID.
+export function manualOrganizationRetry(s: State, p: AIJob) {
+  if (p.f !== 'organize' || p.epoch !== s.epoch || !enabled(s, 'organize') || !p.ids.length) return
+  for (const [i, id] of p.ids.entries()) {
+    const n = note(s, id)
+    if (!allowed(s, n) || n.v !== p.versions[i]) return
+  }
+  return { ...p, manualRetry: uid() }
+}
+
 export async function processAI(
   store: Store,
   p: AIJob,
@@ -526,11 +540,22 @@ export async function processAI(
     s.epoch !== p.epoch ||
     !enabled(s, p.f) ||
     notes.some((n: Note, i: number) => !allowed(s, n) || n.v !== p.versions[i])
-  )
+  ) {
+    if (p.f === 'organize' && p.manualRetry) throw Error('Permissions or version changed')
     return
+  }
   const n = notes[0]
+  const retry = {
+    manualRetry: p.manualRetry,
+    previousKey: p.organizationKey,
+    rememberKey: async (key: string) => {
+      if (p.organizationKey !== key)
+        await checkpoint?.('Prepared organization request', { ...p, organizationKey: key })
+    },
+  }
   const run = meter(store, s, rev, provider, {
     indexTarget: p.f === 'index' ? n : undefined,
+    ...retry,
     organization: p.f === 'organize' ? (latest) => checkOrganization(latest, s, n) : undefined,
   })
   const work: Work[] = []
@@ -599,7 +624,7 @@ export async function processAI(
       checkOrganization(latest, s, n, request)
       base = { s: latest, rev: revision }
     }
-    const send = meter(store, s, rev, provider, { organization })
+    const send = meter(store, s, rev, provider, { organization, ...retry })
     const input = p.repair ? { ...request.input, repair: p.repair } : request.input
     const out = await send('organize', input, organized)
     // Retry only the version-checked save. Never rerun the model or carry
