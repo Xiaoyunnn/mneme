@@ -82,7 +82,29 @@ export function inspect(bytes: Uint8Array, s: State) {
       return true
     },
   })
+  // A path and a normalized body may match different notes. Preserve the
+  // first match in library order, including when several notes share a body.
+  const byPath = new Map<string, number>()
+  const byBody = new Map<string, number>()
+  for (let i = s.notes.length - 1; i >= 0; i--) {
+    const n = s.notes[i]
+    byPath.set(n.path, i)
+    byBody.set(normalize(n.body), i)
+  }
   const paths = Object.keys(files)
+  const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+  const names = new Map<string, string[]>()
+  for (const p of paths) {
+    const name = basename(p)
+    if (!names.has(name)) names.set(name, [])
+    names.get(name)!.push(p)
+  }
+  function candidates(target: string) {
+    const matches = names.get(basename(target)) ?? []
+    return target.includes('/')
+      ? matches.filter((p: string) => p === target || p.endsWith('/' + target))
+      : matches
+  }
   const rows = paths
     .filter((p: string) => /\.md$/i.test(p))
     .flatMap((p: string) => {
@@ -101,7 +123,7 @@ export function inspect(bytes: Uint8Array, s: State) {
         Array.isArray(v) ? v.map(String) : typeof v === 'string' ? [v] : []
       const data = draft(raw, p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : 'Inbox')
       data.path = p
-      data.title = String(meta.title || p.split('/').pop()!.slice(0, -3))
+      data.title = String(meta.title || basename(p).slice(0, -3))
       data.aliases = strings(meta.aliases || meta.alias)
       data.tags = [...new Set([...data.tags, ...strings(meta.tags)])]
       data.allow = data.allow && !meta.private && !data.tags.includes('private')
@@ -123,20 +145,16 @@ export function inspect(bytes: Uint8Array, s: State) {
           if (component === '..') relative.pop()
           else if (component !== '.') relative.push(component)
         }
-        const found = paths.includes(relative.join('/'))
-          ? [relative.join('/')]
-          : paths.filter(
-              (k: string) =>
-                k === target ||
-                k.endsWith('/' + target) ||
-                k === target + '.md' ||
-                k.endsWith('/' + target + '.md'),
-            )
+        const local = relative.join('/')
+        const found = Object.hasOwn(files, local)
+          ? [local]
+          : [...candidates(target), ...candidates(target + '.md')]
         if (found.length !== 1)
           warnings.push(p + ' · ' + (found.length ? 'ambiguous ' : 'missing ') + target)
         else if (!found[0].toLowerCase().endsWith('.md')) attachments.push(found[0])
       }
-      const old = s.notes.find((x: Note) => x.path === p || normalize(x.body) === normalize(raw))
+      const index = Math.min(byPath.get(p) ?? Infinity, byBody.get(normalize(raw)) ?? Infinity)
+      const old = s.notes.at(index)
       return [
         {
           id: old?.id || uid(),

@@ -1,6 +1,5 @@
 import { AsyncButton } from './async-button'
 import { Loading } from './components/ui/loading'
-import { Button } from './components/ui/button'
 import { createRoot } from 'react-dom/client'
 import {
   lazy,
@@ -285,12 +284,10 @@ function Today({ ids }: { ids: string[] }) {
             Good {hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}, {name.split(' ')[0]}
           </h1>
         </div>
-        <Button asChild className="desk">
-          <Link to="/library/new" state={{ fromApp: true }}>
-            <Plus />
-            New note
-          </Link>
-        </Button>
+        <Link data-slot="button" className="primary desk" to="/library/new" state={{ fromApp: true }}>
+          <Plus />
+          New note
+        </Link>
       </header>
       <section className="banner">
         <small>

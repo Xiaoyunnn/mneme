@@ -1,3 +1,4 @@
+import { meterDb } from './ai-fixture'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PDFDocument, createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas'
@@ -58,18 +59,7 @@ function fixture(initial: State) {
     },
     remove: async (paths: string[]) => paths.forEach((p: string) => objects.delete(p)),
   }
-  const db = {
-    storage: { from: () => storage },
-    from: () => db,
-    select: () => db,
-    eq: () => db,
-    lte: () => db,
-    order: () => db,
-    limit: () => db,
-    single: () => ({ data: price }),
-    maybeSingle: () => ({}),
-    upsert: () => ({}),
-  }
+  const db = { ...meterDb(price), storage: { from: () => storage } }
   const store = {
     o: 'owner',
     db,
@@ -1094,6 +1084,45 @@ test('Wiki jobs avoid stale writes, blocked collections and duplicate topics', a
   )
   assert.equal(existing.state.suggestions[0].reason, 'conflicting')
   assert.equal(existing.state.notes[0].v, 1)
+})
+
+test('shared embedding waiters recover from a failed lookup and save each note independently', async () => {
+  let s = capture('共同段落')
+  for (let i = 0; i < 4; i++) s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft('共同段落') })
+  const { store, embed, f } = indexFixture(s)
+  const saved: string[] = []
+  let lookups = 0
+  const worker = {
+    ...store,
+    db: {
+      ...store.db,
+      from: (table: string) => {
+        if (table === 'chunks' && ++lookups === 1) throw Error('Lookup failed')
+        return store.db.from(table)
+      },
+      rpc: async (fn: string, args: { doc: string }) => {
+        if (args.doc === s.notes[3].id) return { error: 'restricted' }
+        saved.push(args.doc)
+        return store.db.rpc(fn, args)
+      },
+    },
+    rpc: (fn: string, args: object) => (fn === 'find_notes' ? [] : store.rpc(fn, args)),
+  } as unknown as Store
+  const pending = new Map<string, Promise<string>>()
+  const results = await Promise.allSettled(
+    s.notes.map((n) =>
+      processAI(worker, job(s, 'index', [n]).payload as AIJob, embed, undefined, pending),
+    ),
+  )
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ['rejected', 'fulfilled', 'fulfilled', 'rejected', 'fulfilled'],
+  )
+  assert.deepEqual(new Set(saved), new Set([s.notes[1].id, s.notes[2].id, s.notes[4].id]))
+  assert.equal(lookups, 2)
+  assert.equal(f.reservations.length, 1)
+  assert.equal(f.settled, 1)
+  assert.equal(pending.size, 0)
 })
 
 test('workers index five notes at once and reuse the shared passage across all five', async () => {

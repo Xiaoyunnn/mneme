@@ -177,7 +177,7 @@ export async function deliver(
           : 'Source extracted'
     const links = related(s, n).filter((other: Note) => allowed(s, other)).length
     const cards = s.cards.filter(
-      (c: Card) => eligible(s, c) && c.sources.some((ref: CardSource) => ref.id === n.id),
+      (c: Card) => c.sources.some((ref: CardSource) => ref.id === n.id) && eligible(s, c),
     ).length
     return say(
       [

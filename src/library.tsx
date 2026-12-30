@@ -33,7 +33,6 @@ import {
 } from 'lucide-react'
 import { state as s, owner, send, api, notify, download, upload, zone } from './store'
 import { NoteActions, requestAI, useCollectionPath } from './note-actions'
-import { Button } from './components/ui/button'
 import { Checkbox, CommaListField, FileField, Select } from './components/ui/fields'
 import { CollectionButton, CollectionField } from './collections'
 import {
@@ -303,9 +302,15 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
         )}
         <footer>
           {!n && !hasNoteContent(data) && <span>Enter a title and body to save.</span>}
-          <Button type="submit" aria-busy={busy} disabled={!canSave}>
+          <button
+            data-slot="button"
+            className="primary disabled:pointer-events-none disabled:opacity-60"
+            type="submit"
+            aria-busy={busy}
+            disabled={!canSave}
+          >
             {conflict ? 'Keep both' : 'Save'}
-          </Button>
+          </button>
         </footer>
       </fieldset>
     </form>

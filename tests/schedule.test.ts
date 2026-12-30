@@ -65,12 +65,13 @@ test('Singapore morning, quiet day, duplicate dispatch and offline replay', () =
 test('separate 20-card streams, urgency, missing types and variable limits', () => {
   let s = seed(now)
   const generated: Kind[] = []
+  const template = s.cards[0]
   s.cards = []
   for (let i = 0; i < 20; i++) {
     generated.push(balance(generated))
     for (const type of types)
       s.cards.push({
-        ...seed(now).cards[0],
+        ...template,
         id: uid(),
         type,
         sources: [{ id: s.notes[0].id, v: 1, quote: 'ES' }],
@@ -93,6 +94,22 @@ test('separate 20-card streams, urgency, missing types and variable limits', () 
   const urgent = s.cards.at(-1)!
   urgent.memory = JSON.parse(JSON.stringify(previews(urgent, now - 86400000)[0].card))
   assert.equal(select(s, now)[0], urgent.id)
+})
+test('tied reviews preserve order and recheck original capture privacy on every pass', () => {
+  const s = seed(now)
+  const [first, second] = s.cards
+  second.type = first.type
+  s.cards = [first, second]
+  const source = s.notes.find((n: Note) => n.id === first.sources[0].id)!
+  const capture = { ...s.captures[0], id: uid(), source: 'Obsidian', raw: '中文' }
+  s.captures.push(capture)
+  source.captures.push(capture.id)
+  assert.deepEqual(select(s, now), [first.id, second.id])
+  s.session = { id: uid(), queue: [second.id, first.id], pos: 0, date: day(now), extra: false }
+  assert.deepEqual(pending(s, now), s.session.queue)
+  capture.raw = '#private'
+  assert.deepEqual(select(s, now, true), [second.id])
+  assert.deepEqual(pending(s, now), [second.id])
 })
 test('private webhook, unrelated replies, stable operation key and private notes', () => {
   Object.assign(process.env, {

@@ -166,6 +166,10 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   await expect(p.getByRole('status')).toContainText('Conflict')
 })
 
+function usage(jobs: object[]) {
+  return { server: false, rows: [], jobs, prices: [], routes: {}, limits: { monthly: 10, daily: 1 } }
+}
+
 test.describe('Settings requests', () => {
   test.use({ serviceWorkers: 'block' })
   test('explains older indexing conflicts and each budget restriction', async ({
@@ -187,16 +191,7 @@ test.describe('Settings requests', () => {
       const { action } = route.request().postDataJSON()
       if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
       expect(action).toBe('usage')
-      return route.fulfill({
-        json: {
-          server: false,
-          rows: [],
-          jobs,
-          prices: [],
-          routes: {},
-          limits: { monthly: 10, daily: 1 },
-        },
-      })
+      return route.fulfill({ json: usage(jobs) })
     })
     await p.goto('http://127.0.0.1:5175/settings')
     const list = p.getByRole('region', { name: 'Background jobs' })
@@ -233,17 +228,7 @@ test.describe('Settings requests', () => {
     await p.route('**/api/mneme', async (route: Route) => {
       const { action } = route.request().postDataJSON()
       if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
-      if (action === 'usage')
-        return route.fulfill({
-          json: {
-            server: false,
-            rows: [],
-            jobs,
-            prices: [],
-            routes: {},
-            limits: { monthly: 10, daily: 1 },
-          },
-        })
+      if (action === 'usage') return route.fulfill({ json: usage(jobs) })
       if (action === 'retry') {
         expect(route.request().postDataJSON().data).toEqual({ key: 'second' })
         jobs[1].status = 'ready'
@@ -307,25 +292,23 @@ test.describe('Historical note classification', () => {
   }) => {
     await signedIn(p, uid())
     const s = seed()
-    s.prefs.ai = s.prefs.classify = true
+    s.prefs.ai = s.prefs.classify = s.prefs.index = true
     s.notes = s.notes.slice(0, 3)
     s.notes[1].type = 'Experience'
     s.notes[2].allow = false
+    const indexing: unknown[] = []
     const requests: unknown[] = []
     await p.route('**/api/mneme', async (route: Route) => {
       const { action, data } = route.request().postDataJSON()
       if (action === 'sync') return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
       if (action === 'usage')
         return route.fulfill({
-          json: {
-            server: true,
-            rows: [],
-            jobs: [],
-            prices: [],
-            routes: { light: 'Synthetic' },
-            limits: { monthly: 10, daily: 1 },
-          },
+          json: { ...usage([]), server: true, routes: { light: 'Synthetic' } },
         })
+      if (action === 'indexHistorical') {
+        indexing.push(data)
+        return route.fulfill({ json: { queued: 2 } })
+      }
       expect(action).toBe('classifyHistorical')
       requests.push(data)
       return route.fulfill({ json: { queued: 1 } })
@@ -348,6 +331,14 @@ test.describe('Historical note classification', () => {
       versions: { ...versions, [s.notes[1].id]: s.notes[1].v },
       includeOtherTypes: true,
     })
+    const index = p.getByRole('button', { name: 'Index historical notes' })
+    p.once('dialog', (dialog: Dialog) => dialog.dismiss())
+    await index.click()
+    expect(indexing).toHaveLength(0)
+    p.once('dialog', (dialog: Dialog) => dialog.accept())
+    await index.click()
+    await expect(p.getByText('Queued for indexing · 2')).toBeVisible()
+    expect(indexing).toEqual([{ versions: { ...versions, [s.notes[1].id]: s.notes[1].v } }])
   })
 })
 

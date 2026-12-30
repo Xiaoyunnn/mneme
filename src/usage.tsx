@@ -4,7 +4,7 @@ import { AsyncButton } from './async-button'
 import { Loading } from './components/ui/loading'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { state as s, api, sync, demo, zone } from './store'
-import { type Note, day, allowed, classificationCandidates } from '../shared/core'
+import { type Note, day, classificationCandidates, indexCandidates } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
 export interface Usage {
   server: boolean
@@ -37,69 +37,67 @@ export interface Usage {
     attachment?: string
   }[]
 }
+type Job = Usage['jobs'][number]
+type JobAction = (action: 'retry' | 'deleteJob', key: string) => Promise<void>
+
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
     [refreshed, setRefreshed] = useState<Date>(),
+    [indexResult, showIndexResult] = useState(''),
     [error, report] = useState('')
   const loading = !data && !error
   const pending = useRef(false)
   async function load() {
     if (pending.current) return
     pending.current = true
-    const request =
-      import.meta.env.DEV && demo
-        ? import('./demo-usage').then((m: typeof import('./demo-usage')) => m.sampleUsage())
-        : api<Usage>('usage')
-    await request
-      .then((result: Usage) => {
-        set(result)
-        setRefreshed(new Date())
-        report('')
-      })
-      .catch((e: unknown) => report(e instanceof Error ? e.message : 'Usage unavailable.'))
-      .finally(() => {
-        pending.current = false
-      })
+    try {
+      set(
+        import.meta.env.DEV && demo
+          ? (await import('./demo-usage')).sampleUsage()
+          : await api<Usage>('usage'),
+      )
+      setRefreshed(new Date())
+      report('')
+    } catch (e) {
+      report(e instanceof Error ? e.message : 'Usage unavailable.')
+    } finally {
+      pending.current = false
+    }
   }
   useEffect(() => {
     void load()
   }, [])
-  async function retry(key: string) {
-    if (demo) {
+  const updateJob: JobAction = async (action, key) => {
+    if (!demo) {
+      await api(action, { key })
+      if (action === 'retry') return load()
+    } else if (action === 'retry') {
       await new Promise<void>((resolve: () => void) => setTimeout(resolve, 600))
-      set(
-        (current: Usage | undefined) =>
-          current && {
-            ...current,
-            jobs: current.jobs.map((job: Usage['jobs'][number]) =>
-              job.key === key
-                ? { ...job, status: 'ready', error: null, tries: 0, elapsed_ms: null }
-                : job,
-            ),
-          },
-      )
-      return
     }
-    await api('retry', { key })
-    await load()
-  }
-  async function deleteJob(key: string) {
-    if (!demo) await api('deleteJob', { key })
-    set(
-      (current: Usage | undefined) =>
-        current && {
-          ...current,
-          jobs: current.jobs.filter((job: Usage['jobs'][number]) => job.key !== key),
-        },
-    )
+    set((current: Usage | undefined) => {
+      if (!current) return
+      const jobs = current.jobs.flatMap((job: Job) => {
+        if (job.key !== key) return [job]
+        return action === 'deleteJob'
+          ? []
+          : [{ ...job, status: 'ready', error: null, tries: 0, elapsed_ms: null }]
+      })
+      return { ...current, jobs }
+    })
   }
   async function indexHistorical() {
-    const list = s.notes.filter((n: Note) => allowed(s, n))
+    showIndexResult('')
+    const list = indexCandidates(s)
+    if (!list.length) return showIndexResult('No eligible notes to index.')
     const encoder = new TextEncoder()
     const bytes = list.reduce((total: number, n: Note) => total + encoder.encode(n.body).length + 600, 0)
     const estimate = money(bytes * 20)
     if (!confirm(`Index ${list.length} eligible notes? Estimate ${estimate} at reference rates.`)) return
-    for (const n of list) await api('generate', { ids: [n.id], feature: 'index' })
+    const versions = Object.fromEntries(list.map((n: Note) => [n.id, n.v]))
+    const { queued } = await api<{ queued: number }>('indexHistorical', { versions })
+    showIndexResult(
+      queued ? 'Queued for indexing · ' + queued : 'No new indexing jobs. Check Background jobs.',
+    )
     await load()
   }
   return (
@@ -123,11 +121,14 @@ export function UsagePanel() {
       {data && (
         <>
           <Budget data={data} />
-          <Jobs jobs={data.jobs} load={load} retry={retry} deleteJob={deleteJob} />
+          <Jobs jobs={data.jobs} load={load} update={updateJob} />
           <Activity data={data} />
           <HistoricalClassification data={data} load={load} />
           {!demo && data.server && s.prefs.ai && s.prefs.index && (
-            <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>
+            <>
+              <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>
+              {indexResult && <p role="status">{indexResult}</p>}
+            </>
           )}
         </>
       )}
@@ -301,29 +302,19 @@ function Budget({ data: d }: { data: Usage }) {
   )
 }
 
-type JobAction = (key: string) => Promise<void>
-
-function FailedJobActions({
-  jobKey,
-  retry,
-  deleteJob,
-}: {
-  jobKey: string
-  retry: JobAction
-  deleteJob: JobAction
-}) {
+function FailedJobActions({ jobKey, update }: { jobKey: string; update: JobAction }) {
   const [busy, setBusy] = useState(false)
-  async function run(action: JobAction) {
+  async function run(action: 'retry' | 'deleteJob') {
     setBusy(true)
     try {
-      await action(jobKey)
+      await update(action, jobKey)
     } finally {
       setBusy(false)
     }
   }
   return (
     <div className="flex items-center gap-2">
-      <AsyncButton disabled={busy} onAction={() => run(retry)}>
+      <AsyncButton disabled={busy} onAction={() => run('retry')}>
         Retry job
       </AsyncButton>
       <AsyncButton
@@ -337,7 +328,7 @@ function FailedJobActions({
               'Delete this failed job? Saved notes and files will stay. You won’t be able to retry this job.',
             )
           )
-            await run(deleteJob)
+            await run('deleteJob')
         }}
       >
         <X aria-hidden="true" />
@@ -346,7 +337,7 @@ function FailedJobActions({
   )
 }
 
-function jobMessage(job: Usage['jobs'][number]) {
+function jobMessage(job: Job) {
   switch (job.error) {
     case 'block daily':
       return 'This request would exceed the daily AI budget.'
@@ -361,7 +352,7 @@ function jobMessage(job: Usage['jobs'][number]) {
   return job.error
 }
 
-function JobDetails({ job }: { job: Usage['jobs'][number] }) {
+function JobDetails({ job }: { job: Job }) {
   const expired = job.error === 'Lease expired'
   const seconds = job.elapsed_ms == null ? null : Math.floor(job.elapsed_ms / 1000)
   const duration =
@@ -401,20 +392,10 @@ function JobDetails({ job }: { job: Usage['jobs'][number] }) {
   )
 }
 
-function Jobs({
-  jobs,
-  load,
-  retry,
-  deleteJob,
-}: {
-  jobs: Usage['jobs']
-  load: () => Promise<void>
-  retry: JobAction
-  deleteJob: JobAction
-}) {
-  const titles = new Map(s.notes.map((n: Note) => [n.id, n.title]))
-  const failed = jobs.filter((j: Usage['jobs'][number]) => j.status === 'failed')
-  const active = jobs.filter((j: Usage['jobs'][number]) => j.status !== 'failed')
+function Jobs({ jobs, load, update }: { jobs: Job[]; load: () => Promise<void>; update: JobAction }) {
+  const titles = useMemo(() => new Map(s.notes.map((n: Note) => [n.id, n.title])), [s.notes])
+  const failed = jobs.filter((j: Job) => j.status === 'failed')
+  const active = jobs.filter((j: Job) => j.status !== 'failed')
   return (
     <section className="stack" aria-label="Background jobs">
       <h3>Background jobs</h3>
@@ -426,7 +407,7 @@ function Jobs({
             Includes Telegram and file processing. A failed job may have used no AI tokens.
           </p>
           <ul className="usage-card">
-            {[...failed, ...active].map((j: Usage['jobs'][number]) => {
+            {[...failed, ...active].map((j: Job) => {
               const title = titles.get(j.source || j.target || '')
               const receipt = j.kind === 'telegram' && j.command === 'saved'
               const name = receipt
@@ -452,14 +433,12 @@ function Jobs({
                   </div>
                   {title && <p>{title}</p>}
                   <JobDetails job={j} />
-                  {j.status === 'failed' && (
-                    <FailedJobActions jobKey={j.key} retry={retry} deleteJob={deleteJob} />
-                  )}
+                  {j.status === 'failed' && <FailedJobActions jobKey={j.key} update={update} />}
                 </li>
               )
             })}
           </ul>
-          {!demo && active.some((j: Usage['jobs'][number]) => j.status === 'ready') && (
+          {!demo && active.some((j: Job) => j.status === 'ready') && (
             <AsyncButton
               onAction={async () => {
                 await api('worker')
@@ -476,6 +455,7 @@ function Jobs({
   )
 }
 
+type Cost = { feature: string; model: string; spent: number }
 function Activity({ data: d }: { data: Usage }) {
   const date = day(),
     first = demo ? day(Date.now() - 27 * 86400000) : date.slice(0, 8) + '01'
@@ -498,7 +478,7 @@ function Activity({ data: d }: { data: Usage }) {
   const { t, daily, groups, organized } = useMemo(() => {
     const rows: Row[] = []
     const daily = new Map<string, number>()
-    const groups = new Map<string, { feature: string; model: string; spent: number }>()
+    const groups = new Map<string, Cost>()
     let organized = 0
     for (const entry of ledger) {
       const { row, date } = entry
@@ -604,13 +584,8 @@ function Activity({ data: d }: { data: Usage }) {
               </thead>
               <tbody>
                 {[...groups]
-                  .sort(
-                    (
-                      [, a]: [string, { feature: string; model: string; spent: number }],
-                      [, b]: [string, { feature: string; model: string; spent: number }],
-                    ) => b.spent - a.spent,
-                  )
-                  .map(([key, group]: [string, { feature: string; model: string; spent: number }]) => (
+                  .sort(([, a]: [string, Cost], [, b]: [string, Cost]) => b.spent - a.spent)
+                  .map(([key, group]: [string, Cost]) => (
                     <tr key={key}>
                       <th scope="row">{label(group.feature)}</th>
                       <td>{group.model}</td>

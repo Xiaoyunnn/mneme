@@ -20,7 +20,7 @@ const indexConcurrency = 5
 
 export async function drain(store: Store, limit: number = indexConcurrency, provider?: Provider) {
   const end = Date.now() + 30000
-  const pending = new Map<string, Promise<void>>()
+  const pending = new Map<string, Promise<string>>()
   const batch = new Map<string, Promise<void>>()
   let failure: { error: unknown } | undefined
 

@@ -8,6 +8,7 @@ import {
   inCollection,
   uid,
   normalize,
+  searchText,
   kinds,
   balance,
   related,
@@ -35,8 +36,7 @@ import { checkIndexTarget, routes, route, meter, vector, type Run, type Provider
 import { consolidate, createArticle, isWiki, wikiEnabled, wikiHits, wikiMatch } from './wiki'
 export { consolidate } from './wiki'
 export const chunks = (n: Note) =>
-  [n.title, ...n.aliases, ...n.tags, n.body]
-    .join('\n')
+  searchText(n)
     .split(/\n\n+/)
     .flatMap((s: string) => s.match(/[\s\S]{1,1400}/gu) || [])
 export type Hit = { id: string; text: string }
@@ -74,11 +74,12 @@ export async function search(
     which: routes.embed,
     permitted_only: restricted,
   })
+  const term = normalize(q)
   return rows.flatMap((row: { id: string; part: number; score: number }) => {
     const n = note(s, row.id)
     if (!n || !active(n) || (restricted && !allowed(s, n))) return []
     const parts = chunks(n),
-      literal = parts.find((x: string) => normalize(x).includes(normalize(q)))
+      literal = parts.find((x: string) => normalize(x).includes(term))
     return [{ id: n.id, text: literal || parts[row.part] || parts[0] || '', score: row.score }]
   })
 }
@@ -119,7 +120,7 @@ export async function ask(
     } catch {
       answer += ' · AI unavailable, check usage or retry without Advanced'
     }
-  if ((await store.read()).rev !== rev) throw Error('Refresh sources')
+  if ((await store.read({ s, rev })).rev !== rev) throw Error('Refresh sources')
   return { answer, hits }
 }
 export async function evaluate(s: State, c: Card, text: string, run: Run) {
@@ -158,19 +159,20 @@ const question = z.object({
   supported: z.boolean(),
   requiresAll: z.boolean(),
 })
-function similar(a: string, b: string) {
-  const pairs = (x: string) =>
-    new Set(
-      normalize(x)
-        .match(/(?=(..))/gu)
-        ?.map((_: string, i: number) => normalize(x).slice(i, i + 2)),
-    )
-  const x = pairs(a),
-    y = pairs(b)
-  return (
-    normalize(a) === normalize(b) ||
-    (2 * [...x].filter((k: string) => y.has(k)).length) / (x.size + y.size) > 0.82
-  )
+// Compare overlapping pairs once per question, retaining the same Dice threshold.
+function duplicateQuestion(question: string, cards: Card[]) {
+  const pairs = (text: string) =>
+    new Set(text.match(/(?=(..))/gu)?.map((_: string, i: number) => text.slice(i, i + 2)))
+  const candidate = normalize(question)
+  const target = pairs(candidate)
+  return cards.some((card: Card) => {
+    const text = normalize(card.question)
+    if (text === candidate) return true
+    const existing = pairs(text)
+    let common = 0
+    for (const pair of existing) if (target.has(pair)) common++
+    return (2 * common) / (existing.size + target.size) > 0.82
+  })
 }
 export async function generate(s: State, notes: Note[], advanced: boolean, run: Run) {
   if (!enabled(s, 'cards') || notes.some((n: Note) => !allowed(s, n) || n.policy === 'Never'))
@@ -199,7 +201,7 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
     (cross && !out.requiresAll) ||
     notes.length !== out.quotes.length ||
     notes.some((n: Note, i: number) => !out.quotes[i]?.trim() || !n.body.includes(out.quotes[i])) ||
-    s.cards.some((c: Card) => similar(c.question, out.question))
+    duplicateQuestion(out.question, s.cards)
   )
     throw Error('Unsupported or duplicate question')
   return change(
@@ -231,16 +233,18 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
     const target = note(s, h.id)!
     return maintain && isWiki(target) ? { ...h, wikiTitle: target.title } : h
   })
+  const labels = []
+  for (const other of s.notes) {
+    if (allowed(s, other)) labels.push([other.folder, other.tags])
+    if (labels.length === 30) break
+  }
   const out = await run(
     'organize',
     {
       title: n.title,
       body: evidence,
       candidates,
-      labels: s.notes
-        .filter((x: Note) => allowed(s, x))
-        .slice(0, 30)
-        .map((x: Note) => [x.folder, x.tags]),
+      labels,
     },
     organized,
   )
@@ -318,7 +322,7 @@ export async function indexNote(
   epoch: number,
   cursor?: IndexCursor,
   saved?: (cursor: IndexCursor, total: number) => Promise<void>,
-  pending = new Map<string, Promise<void>>(),
+  pending = new Map<string, Promise<string>>(),
 ) {
   const model = routes.embed,
     owner = store.o
@@ -328,12 +332,11 @@ export async function indexNote(
   const start = cursor?.model === model ? cursor.next : 0
   const end = Math.min(parts.length, start + 3)
   let primary = ''
-  async function savePart(part: number, digest: string) {
-    const text = parts[part]
+  async function savePart(part: number, digest: string, shared?: string) {
     const embedding =
+      shared ||
       (await cachedEmbedding(store, model, digest)) ||
-      JSON.stringify(await run('index', text, vector, model, true))
-    if (!part) primary = embedding
+      JSON.stringify(await run('index', parts[part], vector, model, true))
     const { error } = await store.db.rpc('save_chunk', {
       o: owner,
       doc: n.id,
@@ -347,20 +350,29 @@ export async function indexNote(
       checkIndexTarget((await store.read()).s, n, epoch)
       throw Error('Database unavailable')
     }
+    return embedding
+  }
+  async function saveShared(part: number) {
+    const digest = hash(parts[part])
+    const key = owner + ':' + model + ':' + digest
+    // Wait for one successful save before sharing. Every follower still writes
+    // through save_chunk, which checks its own note version and access.
+    while (pending.has(key)) {
+      const shared = await pending.get(key)!.catch(() => undefined)
+      if (shared) return savePart(part, digest, shared)
+      // A failed leader releases the key. Only one waiter can take its place.
+    }
+    const saving = savePart(part, digest)
+    pending.set(key, saving)
+    try {
+      return await saving
+    } finally {
+      pending.delete(key)
+    }
   }
   for (let part = start; part < end; part++) {
-    const digest = hash(parts[part])
-    // Queue each waiter before yielding. Even if the first save fails, only
-    // one note at a time can miss the cache and request this passage.
-    const previous = pending.get(digest)
-    const save = () => savePart(part, digest)
-    const saving = previous ? previous.then(save, save) : save()
-    pending.set(digest, saving)
-    try {
-      await saving
-    } finally {
-      if (pending.get(digest) === saving) pending.delete(digest)
-    }
+    const embedding = await saveShared(part)
+    if (!part) primary = embedding
     await saved?.({ model, next: part + 1 }, parts.length)
   }
   if (end < parts.length) return { model, next: end }
@@ -375,11 +387,18 @@ export async function indexNote(
   return primary
 }
 
-async function suggestRelated(store: Store, target: Note, epoch: number, vec: string) {
+async function suggestRelated(
+  store: Store,
+  target: Note,
+  epoch: number,
+  vec: string,
+  snapshot: { s: State; rev: number },
+) {
   // A concurrent save can change a match, dismiss a suggestion or revoke access.
   // Recompute against the latest snapshot without embedding the note again.
   retry: for (let attempt = 0; attempt < 3; attempt++) {
-    const { s, rev } = await store.read()
+    snapshot = await store.read(snapshot)
+    const { s, rev } = snapshot
     const n = checkIndexTarget(s, target, epoch)
     const hits = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
       q: n.body.slice(0, 500),
@@ -399,7 +418,7 @@ async function suggestRelated(store: Store, target: Note, epoch: number, vec: st
         )
       )
         continue
-      s.suggestions.push({
+      const suggestion = {
         a: m.id,
         b: n.id,
         av: m.v,
@@ -407,8 +426,8 @@ async function suggestRelated(store: Store, target: Note, epoch: number, vec: st
         reason: 'Similar passage · compare for overlap or disagreement',
         quotes: [chunks(m)[h.part] || m.body, chunks(n)[0]],
         proposal: n.body,
-      })
-      if (await store.commit(rev, s)) return
+      }
+      if (await store.commit(rev, { ...s, suggestions: [...s.suggestions, suggestion] })) return
       continue retry
     }
     return
@@ -447,7 +466,7 @@ export async function processAI(
   p: AIJob,
   provider?: Provider,
   checkpoint?: Checkpoint,
-  pending?: Map<string, Promise<void>>,
+  pending?: Map<string, Promise<string>>,
 ): Promise<AIJob | undefined> {
   const { s, rev } = await store.read()
   const notes = p.ids.map((id: string) => note(s, id)!)
@@ -495,7 +514,7 @@ export async function processAI(
       pending,
     )
     if (typeof vec !== 'string') return { ...p, cursor: vec }
-    if (vec) await suggestRelated(store, n, p.epoch, vec)
+    if (vec) await suggestRelated(store, n, p.epoch, vec, { s, rev })
     return
   }
   if (p.f === 'cards' && notes.length === 1 && !p.advanced && n.policy === 'Generate') {

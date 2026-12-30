@@ -5,7 +5,9 @@ import {
   type CardSource,
   allowed,
   classificationCandidates,
+  indexCandidates,
   empty,
+  evidenceIndex,
   searchText,
   type State,
   type Note,
@@ -23,11 +25,12 @@ export const local = () =>
   !env.CONTEXT?.includes('preview') &&
   !production()
 export function projectNotes(s: State) {
+  const index = evidenceIndex(s)
   return s.notes.map((n: Note) => ({
     id: n.id,
     v: n.v,
     content: searchText(n),
-    permitted: allowed(s, n),
+    permitted: allowed(s, n, index),
   }))
 }
 export function connection() {
@@ -105,6 +108,9 @@ export function job(
 ): Work {
   if (!enabled(s, f) || !notes.length || notes.some((n: Note) => !allowed(s, n)))
     throw Error('AI disabled')
+  return jobPayload(s, f, notes, advanced, custom)
+}
+function jobPayload(s: State, f: Feature, notes: Note[], advanced: boolean, custom: string): Work {
   const payload = {
     f,
     ids: notes.map((n: Note) => n.id),
@@ -139,16 +145,30 @@ export async function enqueue(store: Store, work: Work) {
 }
 // One database request and one worker wake for the whole confirmed selection.
 // A repeated click cannot enqueue the same version twice.
-export async function queueClassification(
+export function queueClassification(
   store: Store,
   s: State,
   versions: Record<string, number>,
   includeOtherTypes: boolean,
 ) {
-  if (!enabled(s, 'classify')) throw Error('AI disabled')
-  const rows = classificationCandidates(s, includeOtherTypes)
+  return queueHistorical(store, s, versions, 'classify', includeOtherTypes)
+}
+export function queueIndexing(store: Store, s: State, versions: Record<string, number>) {
+  return queueHistorical(store, s, versions, 'index')
+}
+async function queueHistorical(
+  store: Store,
+  s: State,
+  versions: Record<string, number>,
+  feature: 'index' | 'classify',
+  includeOtherTypes: boolean = false,
+) {
+  if (!enabled(s, feature)) throw Error('AI disabled')
+  // Independently check permissions on this server snapshot before building jobs.
+  const notes = feature === 'index' ? indexCandidates(s) : classificationCandidates(s, includeOtherTypes)
+  const rows = notes
     .filter((n: Note) => versions[n.id] === n.v)
-    .map((n: Note) => ({ owner: store.o, ...job(s, 'classify', [n]) }))
+    .map((n: Note) => ({ owner: store.o, ...jobPayload(s, feature, [n], false, '') }))
   if (!rows.length) return 0
   const { error, count } = await store.db
     .from('jobs')

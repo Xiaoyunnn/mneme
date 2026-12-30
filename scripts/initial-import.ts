@@ -1,7 +1,14 @@
 import { isDeepStrictEqual } from 'node:util'
 import { type UnzipFileInfo, unzipSync } from 'fflate'
 import { z } from 'zod'
-import { type Note, type CardSource, type StoredAsset, eligible, schema } from '../shared/core'
+import {
+  type Note,
+  type CardSource,
+  type StoredAsset,
+  eligible,
+  evidenceIndex,
+  schema,
+} from '../shared/core'
 import { assets, markdown, path, safe } from '../shared/portable'
 import { hash, projectNotes } from '../server/db'
 
@@ -47,13 +54,14 @@ export function prepare(json: Buffer, zip: Buffer) {
       )
     }
   }
+  const index = evidenceIndex(s)
   for (const c of s.cards) {
     check(
       c.sources.every((x: CardSource) => notes.has(x.id)),
       'Missing card source.',
     )
     check(
-      c.stale || eligible(s, { ...c, suspended: false }),
+      c.stale || eligible(s, { ...c, suspended: false }, index),
       'Card evidence or privacy settings no longer match.',
     )
   }

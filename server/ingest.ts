@@ -127,13 +127,14 @@ export async function processExtraction(
   web: ArticleReader = fetchArticle,
   checkpoint?: Checkpoint,
 ) {
-  const { s, rev } = await store.read()
+  let snapshot = await store.read()
+  const { s, rev } = snapshot
   const n = eligibleExtraction(s, p)
   if (!n) return
   if (!p.pages) await checkpoint?.('Checked source permissions')
   async function guard() {
-    const latest = await store.read()
-    if (!eligibleExtraction(latest.s, p)) throw Error('Permissions or version changed')
+    snapshot = await store.read(snapshot)
+    if (!eligibleExtraction(snapshot.s, p)) throw Error('Permissions or version changed')
   }
   const run = meter(store, s, rev, provider)
   let result: Pick<Extract, 'title' | 'author' | 'published' | 'url'> & { text: string }
@@ -192,7 +193,7 @@ export async function processExtraction(
   let committed = false
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
-      const latest = await store.read()
+      const latest = await store.read(snapshot)
       if (!eligibleExtraction(latest.s, p)) return
       const next = change(latest.s, { op: 'save', id: n.id, v: n.v, data }, uid(), 'Source extraction')
       ;(next.extracts ??= []).push({ capture: n.id, kind: p.kind, at: Date.now(), file, ...metadata })

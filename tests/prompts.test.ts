@@ -3,29 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { z } from 'zod'
-import { seed } from '../shared/seed'
+import { meterDb, aiState } from './ai-fixture'
 import { consolidate, generate, organize } from '../server/ai'
 import type { Feature, Store, Work } from '../server/db'
 import { bound, meter, routes, vector, type Run } from '../server/meter'
 
-function setup() {
-  const s = seed()
-  Object.assign(process.env, { AI_ENABLED: 'true', OPENAI_API_KEY: 'synthetic' })
-  Object.assign(s.prefs, {
-    ai: true,
-    organize: true,
-    classify: true,
-    wiki: true,
-    ask: true,
-    cards: true,
-    feedback: true,
-    index: true,
-  })
-  return s
-}
-
 test('meter includes the correct Markdown in trusted chat instructions and leaves embeddings alone', async () => {
-  const s = setup()
+  const s = aiState(true)
   const price = {
     verified: true,
     input: 1000,
@@ -34,17 +18,7 @@ test('meter includes the correct Markdown in trusted chat instructions and leave
     version: 'test',
     model: 'test',
   }
-  const db = {
-    from: () => db,
-    select: () => db,
-    eq: () => db,
-    lte: () => db,
-    order: () => db,
-    limit: () => db,
-    single: () => ({ data: price }),
-    maybeSingle: () => ({}),
-    upsert: () => ({}),
-  }
+  const db = meterDb(price)
   const reservations: number[] = []
   const store = {
     db,
@@ -96,7 +70,7 @@ test('meter includes the correct Markdown in trusted chat instructions and leave
 })
 
 test('ingestion filters private candidates and labels, and a recommendation cannot override Never', async () => {
-  const s = setup()
+  const s = aiState(true)
   const [source, other, hidden] = s.notes
   source.policy = 'Never'
   hidden.folder = 'Hidden collection'
@@ -133,7 +107,7 @@ test('ingestion filters private candidates and labels, and a recommendation cann
 })
 
 test('review instructions retain cross-note parameters and consolidation requires evidence from both notes', async () => {
-  const s = setup()
+  const s = aiState(true)
   const notes = [s.notes[0], s.notes[7]]
   const run: Run = async <T>(feature: Feature, data: unknown, schema: z.ZodType<T>) => {
     if (feature === 'cards') {
@@ -164,7 +138,7 @@ test('review instructions retain cross-note parameters and consolidation require
 })
 
 test('Wiki edits only add new paragraphs beside a unique quotation and keep unsafe edits for review', async () => {
-  const s = setup()
+  const s = aiState(true)
   const [article, source] = s.notes
   article.folder = 'Wiki'
   article.body = '## 已知\n\nA fact.\n\nSource: [[First]]\n\n## Other\n\nAnother fact.'

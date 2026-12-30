@@ -25,6 +25,7 @@ import {
   production,
   enqueue,
   queueClassification,
+  queueIndexing,
   serverAIRestriction,
 } from '../../server/db'
 import { afterWebSave, eligibleExtraction, type Extraction } from '../../server/ingest'
@@ -102,14 +103,12 @@ export default async function handler(req: Request) {
       const c = s.cards.find((c: Card) => c.id === id)
       if (c) return json(await evaluate(s, c, text, meter(store, s, rev)))
     }
-    if (action === 'classifyHistorical') {
-      const { versions, includeOtherTypes } = z
-        .object({
-          versions: z.record(z.uuid(), z.int().positive()),
-          includeOtherTypes: z.boolean(),
-        })
-        .parse(data)
-      const queued = await queueClassification(store, s, versions, includeOtherTypes)
+    if (action === 'classifyHistorical' || action === 'indexHistorical') {
+      const versions = z.record(z.uuid(), z.int().positive()).parse(data?.versions)
+      const queued =
+        action === 'indexHistorical'
+          ? await queueIndexing(store, s, versions)
+          : await queueClassification(store, s, versions, z.boolean().parse(data.includeOtherTypes))
       if (queued) await wake()
       return json({ queued })
     }

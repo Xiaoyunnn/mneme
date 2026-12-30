@@ -1,3 +1,4 @@
+import { meterDb, aiState } from './ai-fixture'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
@@ -39,7 +40,15 @@ import {
 } from '../server/ai'
 import { routes, route, meter, type Run } from '../server/meter'
 import { period, totals } from '../shared/usage'
-import { type Feature, type Store, enabled, queueClassification, type Work } from '../server/db'
+import {
+  type Feature,
+  type Store,
+  enabled,
+  job,
+  queueClassification,
+  queueIndexing,
+  type Work,
+} from '../server/db'
 test('new editor notes require a title and body without changing Markdown or raw captures', () => {
   const save = (title: string, body: string, source?: string) =>
     dispatch(empty(), { op: 'save', id: uid(), v: 0, data: { ...draft(body), title }, source })
@@ -193,22 +202,8 @@ const fake =
   (value: unknown): Run =>
   async <T>(_f: Feature, _data: unknown, schema: z.ZodType<T>) =>
     schema.parse(value)
-const setup = () => {
-  const s = seed()
-  Object.assign(s.prefs, {
-    ai: true,
-    cards: true,
-    organize: true,
-    feedback: true,
-    wiki: true,
-    index: true,
-    ask: true,
-  })
-  Object.assign(process.env, { AI_ENABLED: 'true', OPENAI_API_KEY: 'synthetic' })
-  return s
-}
 test('AI routes, guard, accounting failure, timeout retries, opt-out in flight', async () => {
-  const s = setup()
+  const s = aiState()
   assert.deepEqual(
     types.map((t: Kind) => route('cards', t)),
     [routes.light, routes.light, routes.standard, routes.standard, routes.standard],
@@ -220,16 +215,7 @@ test('AI routes, guard, accounting failure, timeout retries, opt-out in flight',
   assert.equal(route('index'), routes.embed)
   let calls = 0,
     settled = 0
-  const db = {
-    from: () => db,
-    select: () => db,
-    eq: () => db,
-    lte: () => db,
-    order: () => db,
-    limit: () => db,
-    single: () => ({ data: { verified: true, input: 1000, output: 5000 } }),
-    maybeSingle: () => ({}),
-  }
+  const db = meterDb()
   const store = {
     db,
     read: async () => ({ s, rev: 1 }),
@@ -266,7 +252,7 @@ test('AI routes, guard, accounting failure, timeout retries, opt-out in flight',
   assert.equal(calls, 3)
 })
 test('bilingual evidence, AI organization, merge ambiguity, version conflicts and links', async () => {
-  const s = setup(),
+  const s = aiState(),
     a = s.notes[3],
     b = s.notes[4]
   const out = {
@@ -311,7 +297,7 @@ test('bilingual evidence, AI organization, merge ambiguity, version conflicts an
   )
 })
 test('multi-note generation requires both sources, partial feedback, stale sources and privacy', async () => {
-  const s = setup(),
+  const s = aiState(),
     notes = [s.notes[0], s.notes[7]]
   const out = {
     question: 'How would you test the boundary hypothesis?',
@@ -378,6 +364,27 @@ test('portable import twice, unsafe names, unknown YAML, backup and restore', as
   assert.deepEqual(backup, s)
   assert(unzipSync(await pack(backup, async () => new Blob()))['交易/a.md'])
 })
+test('import conflicts follow library order and prefer relative attachments', () => {
+  const s = seed()
+  const [a, b] = s.notes
+  a.body = 'Ａ  中文'
+  b.path = '交易/b.md'
+  const bytes = zipSync({
+    '交易/b.md': strToU8('a 中文'),
+    '交易/c.md': strToU8('![[图.png]] [[d]] [[missing]]'),
+    '交易/图.png': new Uint8Array(),
+    'other/图.png': new Uint8Array(),
+    'other/d.md': strToU8('D'),
+    'more/d.md': strToU8('Other D'),
+  })
+  const { rows, warnings } = inspect(bytes, s)
+  assert.equal(rows[0].old, a)
+  assert.equal(rows[0].duplicate, false)
+  assert.deepEqual(rows[1].attachments, ['交易/图.png'])
+  assert.deepEqual(warnings, ['交易/c.md · ambiguous d', '交易/c.md · missing missing'])
+  s.notes.reverse()
+  assert.equal(inspect(bytes, s).rows[0].old, b)
+})
 test('usage trend, unresolved and cached token counts', () => {
   const row = {
     at: '2026-12-28T00:00:00Z',
@@ -395,9 +402,17 @@ test('usage trend, unresolved and cached token counts', () => {
   assert.equal(period(rows, Date.parse(row.at)).today.spent, 6500000)
   assert.equal(totals(rows).embedding, 4000)
   assert.equal(totals(rows).held, 1000)
+  const midnight = Date.parse('2027-01-01T00:00:00+08:00')
+  const boundary = [-1, 0, 86400000, 31 * 86400000].map((ms: number) => ({
+    ...row,
+    at: new Date(midnight + ms).toISOString(),
+  }))
+  const { today, month } = period(boundary, midnight)
+  assert.equal(today.attempts, 1)
+  assert.equal(month.attempts, 2)
 })
 test('accepted generated cards reach target independently, duplicate citations are rejected', async () => {
-  let s = setup()
+  let s = aiState()
   s.generated = []
   const labels = [
     'lantern',
@@ -435,25 +450,36 @@ test('accepted generated cards reach target independently, duplicate citations a
   )
   assert.deepEqual(s.shown, [])
 })
+test('generated questions reject normalized and near duplicates across languages', async () => {
+  const s = aiState()
+  s.cards[0].question = 'Why do trading totals differ? 成交量'
+  for (const question of [
+    'ＷＨＹ do trading totals differ?   成交量',
+    'Why do trading totals differ? 成交量！',
+  ]) {
+    await assert.rejects(
+      generate(
+        s,
+        [s.notes[0]],
+        false,
+        fake({ question, answer: 'ES', quotes: ['ES'], supported: true, requiresAll: false }),
+      ),
+      /duplicate question/,
+    )
+  }
+})
 test('metered call and cache reuse settle once, budget block prevents dispatch', async () => {
-  const s = setup()
+  const s = aiState()
   let value: unknown,
     dispatches = 0,
     settles = 0,
     block = false
-  const db = {
-    from: () => db,
-    select: () => db,
-    eq: () => db,
-    lte: () => db,
-    order: () => db,
-    limit: () => db,
-    single: () => ({ data: { verified: true, input: 1000, output: 5000 } }),
+  const db = Object.assign(meterDb(), {
     maybeSingle: () => ({ data: value ? { value } : null }),
     upsert: (x: { value: unknown }) => {
       value = x.value
     },
-  }
+  })
   const store = {
     db,
     read: async () => ({ s, rev: 1 }),
@@ -475,7 +501,7 @@ test('metered call and cache reuse settle once, budget block prevents dispatch',
   assert.equal(dispatches, 1)
 })
 test('Ask shows both conflicting sources, rejects bad citations and falls back with zero calls', async () => {
-  const s = setup()
+  const s = aiState()
   s.prefs.index = false
   s.notes[2].allow = false
   const store = {
@@ -517,7 +543,7 @@ test('Ask shows both conflicting sources, rejects bad citations and falls back w
   assert.equal(calls, 0)
 })
 test('changed chunk indexing reuses stored vectors', async () => {
-  const state = setup()
+  const state = aiState()
   const n = state.notes[0],
     cache = new Map<string, string>()
   let digest = '',
@@ -593,6 +619,7 @@ test('historical queue checks server permissions and versions and deduplicates c
     [privateNote.id]: privateNote.v,
     [changed.id]: changed.v + 1,
   }
+  let batches = 0
   const jobs = new Map<string, Work>()
   const store = {
     o: uid(),
@@ -601,6 +628,7 @@ test('historical queue checks server permissions and versions and deduplicates c
         upsert: (rows: Work[], options: object) => {
           assert.equal(name, 'jobs')
           assert.deepEqual(options, { onConflict: 'owner,key', ignoreDuplicates: true, count: 'exact' })
+          batches++
           const before = jobs.size
           for (const row of rows) jobs.set(row.key, row)
           return { count: jobs.size - before }
@@ -623,4 +651,12 @@ test('historical queue checks server permissions and versions and deduplicates c
       advanced: false,
     })),
   )
+  await assert.rejects(queueIndexing(store, s, versions), /AI disabled/)
+  s.prefs.index = true
+  const before = batches
+  assert.equal(await queueIndexing(store, s, versions), 2)
+  assert.equal(batches, before + 1)
+  assert.equal(await queueIndexing(store, s, versions), 0)
+  for (const n of [first, second]) assert(jobs.has(job(s, 'index', [n]).key))
+  assert.equal(jobs.size, 4)
 })

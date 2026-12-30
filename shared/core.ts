@@ -16,8 +16,11 @@ export const types = ['Recognition', 'Recall', 'Understanding', 'Application', '
 export type Kind = (typeof types)[number]
 export const weights = [2, 5, 5, 5, 3]
 export const uid = (): string => crypto.randomUUID()
+const singaporeDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Singapore' })
 export const day = (now: number = Date.now(), timeZone: string = 'Asia/Singapore') =>
-  new Date(now).toLocaleDateString('sv-SE', { timeZone })
+  timeZone === 'Asia/Singapore' && Number.isFinite(now)
+    ? singaporeDay.format(now)
+    : new Date(now).toLocaleDateString('sv-SE', { timeZone })
 const str = z.string(),
   id = z.uuid(),
   num = z.number().int(),
@@ -124,6 +127,18 @@ export const settings = z.object({
   daily: z.number().min(0).max(10),
   language: str.max(40),
 })
+// Only display, budget and delivery settings can change without invalidating queued work.
+const permissionKeys = settings
+  .omit({
+    folders: true,
+    delivery: true,
+    time: true,
+    limit: true,
+    monthly: true,
+    daily: true,
+    language: true,
+  })
+  .keyof().options
 export type Settings = z.infer<typeof settings>
 export type Capture = z.infer<typeof capture>
 const capture = z.object({
@@ -292,16 +307,37 @@ function sharingRestriction(s: State, n: Note) {
   if (!n.allow) return '“Allow AI and resurfacing” is off in Edit note.'
 }
 
+// Keep the first match, like Array.find, even for a malformed snapshot.
+function byId<T extends { id: string }>(items: T[]) {
+  const index = new Map<string, T>()
+  for (const item of items) if (!index.has(item.id)) index.set(item.id, item)
+  return index
+}
+// Build indexes for one read or validation pass only. Permissions and
+// capture availability can change even when a note version stays the same.
+export function evidenceIndex(s: State) {
+  const notes = byId(s.notes)
+  let originals: Map<string, Capture> | undefined
+  function original(id: string) {
+    originals ??= byId(s.captures.filter((x: Capture) => x.source === 'Obsidian'))
+    return originals.get(id)
+  }
+  return { notes, original }
+}
+type Evidence = ReturnType<typeof evidenceIndex>
+
 // Use the same eligibility check for server operations and the note menu.
-export function noteRestriction(s: State, n: Note): string | undefined {
+export function noteRestriction(s: State, n: Note, index?: Evidence): string | undefined {
   if (!active(n)) return 'Restore this note before organizing it.'
   const reason = sharingRestriction(s, n)
   if (reason) return reason
   for (const id of n.captures) {
     if (n.id === id) continue
-    const source = note(s, id)
+    const source = index ? index.notes.get(id) : note(s, id)
     if (!source) {
-      const original = s.captures.find((x: Capture) => x.id === id && x.source === 'Obsidian')
+      const original = index
+        ? index.original(id)
+        : s.captures.find((x: Capture) => x.id === id && x.source === 'Obsidian')
       if (!original) return 'A source is unavailable. Sync your library and try again.'
       if (/#private\b/i.test(original.raw)) return 'An original Obsidian capture contains #private.'
       continue
@@ -312,14 +348,21 @@ export function noteRestriction(s: State, n: Note): string | undefined {
   }
 }
 
-export const allowed = (s: State, n?: Note): n is Note => !!n && !noteRestriction(s, n)
+export const allowed = (s: State, n?: Note, index?: Evidence): n is Note =>
+  !!n && !noteRestriction(s, n, index)
+export function indexCandidates(s: State) {
+  const index = evidenceIndex(s)
+  return s.notes.filter((n: Note) => allowed(s, n, index))
+}
 export function classificationCandidates(s: State, includeOtherTypes: boolean) {
-  return s.notes.filter(
-    (n: Note) => (includeOtherTypes || n.type === 'Knowledge') && allowed(s, n) && hasNoteContent(n),
+  return indexCandidates(s).filter(
+    (n: Note) => (includeOtherTypes || n.type === 'Knowledge') && hasNoteContent(n),
   )
 }
-export const older = (s: State, now: number = Date.now()) =>
-  s.notes.filter((n: Note) => allowed(s, n) && now - n.created >= 86400000)
+export function older(s: State, now: number = Date.now()) {
+  const index = evidenceIndex(s)
+  return s.notes.filter((n: Note) => now - n.created >= 86400000 && allowed(s, n, index))
+}
 export function randomNote(s: State, now: number = Date.now(), last: string = s.last) {
   const pool = older(s, now),
     choices = pool.length > 1 ? pool.filter((n: Note) => n.id !== last) : pool
@@ -348,50 +391,55 @@ export function related(s: State, n: Note) {
     (m: Note) => active(m) && m !== n && (n.links.includes(m.id) || m.links.includes(n.id)),
   )
 }
+const currentBlock = (history: Kind[]) => history.slice(history.length - (history.length % 20))
 export function balance(history: Kind[], choices: readonly Kind[] = types) {
-  const block = history.slice(history.length - (history.length % 20))
-  function deficit(t: Kind) {
-    return (
-      weights[types.indexOf(t)] * (block.length + 1) - 20 * block.filter((k: Kind) => k === t).length
-    )
+  const block = currentBlock(history)
+  const scores = weights.map((weight: number) => weight * (block.length + 1))
+  for (const kind of block) scores[types.indexOf(kind)] -= 20
+  let best = -1
+  for (const [i, kind] of types.entries()) {
+    if (!choices.includes(kind)) continue
+    if (best < 0 || scores[i] > scores[best] || (scores[i] === scores[best] && kind === 'Understanding'))
+      best = i
   }
-  return types
-    .filter((t: Kind) => choices.includes(t))
-    .sort(
-      (a: Kind, b: Kind) =>
-        deficit(b) - deficit(a) || Number(b === 'Understanding') - Number(a === 'Understanding'),
-    )[0]
+  return types[best]
 }
-export function eligible(s: State, c: Card) {
+function reviewSource(s: State, x: CardSource, index?: Evidence) {
+  const n = index ? index.notes.get(x.id) : note(s, x.id)
+  return allowed(s, n, index) && n.policy !== 'Never' && n.body.includes(x.quote) ? n : undefined
+}
+export function eligible(s: State, c: Card, index?: Evidence) {
   return (
-    !c.suspended &&
-    !c.stale &&
-    c.sources.every((x: CardSource) => {
-      const n = note(s, x.id)
-      return allowed(s, n) && n.policy !== 'Never' && n.v === x.v && n.body.includes(x.quote)
-    })
+    !c.suspended && !c.stale && c.sources.every((x: CardSource) => reviewSource(s, x, index)?.v === x.v)
   )
 }
 export function select(s: State, now: number = Date.now(), extra: boolean = false) {
-  const pool = s.cards.filter(
-    (c: Card) => eligible(s, c) && (extra || !c.memory || Date.parse(c.memory.due) <= now),
-  )
-  const hist = [...s.shown],
-    ids: string[] = []
-  while (pool.length && ids.length < s.prefs.limit) {
-    const urgency = (c: Card) => (c.memory ? Date.parse(c.memory.due) : Infinity)
-    pool.sort((a: Card, b: Card) => urgency(a) - urgency(b))
-    const type = balance(
-      hist,
-      pool.filter((c: Card) => urgency(c) === urgency(pool[0])).map((c: Card) => c.type),
-    )
-    ids.push(
-      pool.splice(
-        pool.findIndex((c: Card) => c.type === type),
-        1,
-      )[0].id,
-    )
-    hist.push(type)
+  if (!s.cards.length) return []
+  const index = evidenceIndex(s)
+  // Balance only within the earliest due time. Preserve input order for
+  // ties of the same kind, with unseen cards after all scheduled cards.
+  const due = new Map<number, Map<Kind, string[]>>()
+  for (const c of s.cards) {
+    const at = c.memory ? Date.parse(c.memory.due) : Infinity
+    if (!extra && c.memory && !(at <= now)) continue
+    if (!eligible(s, c, index)) continue
+    if (!due.has(at)) due.set(at, new Map())
+    const group = due.get(at)!
+    if (!group.has(c.type)) group.set(c.type, [])
+    group.get(c.type)!.push(c.id)
+  }
+  const hist = currentBlock(s.shown)
+  const ids: string[] = []
+  for (const at of [...due.keys()].sort((a, b) => a - b)) {
+    const group = due.get(at)!
+    while (group.size) {
+      const type = balance(hist, [...group.keys()])
+      const cards = group.get(type)!
+      ids.push(cards.shift()!)
+      if (ids.length === s.prefs.limit) return ids
+      if (!cards.length) group.delete(type)
+      hist.push(type)
+    }
   }
   return ids
 }
@@ -399,11 +447,14 @@ export const current = (s: State) =>
   s.cards.find((c: Card) => c.id === s.session?.queue[s.session.pos] && eligible(s, c))
 export function pending(s: State, now: number = Date.now(), tz?: string) {
   const r = s.session
-  return r?.date === day(now, tz)
-    ? r.queue
-        .slice(r.pos)
-        .filter((id: string) => s.cards.some((c: Card) => c.id === id && eligible(s, c)))
-    : select(s, now)
+  if (r?.date !== day(now, tz)) return select(s, now)
+  const queue = r.queue.slice(r.pos)
+  if (!queue.length) return []
+  const index = evidenceIndex(s)
+  const remaining = new Set(queue)
+  const ready = new Set<string>()
+  for (const c of s.cards) if (remaining.has(c.id) && eligible(s, c, index)) ready.add(c.id)
+  return queue.filter((id: string) => ready.has(id))
 }
 export const grades = ['Again', 'Hard', 'Good', 'Easy']
 const scheduler = fsrs({ enable_fuzz: false })
@@ -538,33 +589,26 @@ export function apply(
             hasNoteContent(a.data),
         )
       }
-      if (n) {
-        if (source) {
-          revise(n, a.data, author, now, [...new Set([...n.captures, ...source.captures])])
-        } else if (a.source === 'Obsidian') {
-          const source = uid()
-          s.captures.push({
-            raw: a.data.body,
-            at: a.created ?? now,
-            source: a.source,
-            id: source,
-            language: /\p{Script=Han}/u.test(a.data.body) ? 'zh' : 'en',
-            files: a.data.files,
-          })
-          revise(n, a.data, author, now, [...n.captures, source])
-        } else revise(n, a.data, author, now)
-      } else {
-        const raw = a.raw ?? a.data.body,
-          at = a.created ?? now
-        if (!source)
-          s.captures.push({
-            raw,
-            at,
-            source: a.source || 'Web',
-            id: a.id,
-            language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
-            files: a.data.files,
-          })
+      const at = a.created ?? now
+      let captures = n?.captures ?? [a.id]
+      if (source) {
+        captures = n ? [...new Set([...n.captures, ...source.captures])] : [...source.captures]
+      } else if (!n || a.source === 'Obsidian') {
+        // A re-import adds a new immutable capture to the existing note.
+        const id = n ? uid() : a.id
+        const raw = n ? a.data.body : (a.raw ?? a.data.body)
+        if (n) captures = [...n.captures, id]
+        s.captures.push({
+          raw,
+          at,
+          id,
+          source: a.source || 'Web',
+          language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
+          files: a.data.files,
+        })
+      }
+      if (n) revise(n, a.data, author, now, captures)
+      else {
         s.notes.unshift({
           ...a.data,
           id: a.id,
@@ -573,7 +617,8 @@ export function apply(
           at,
           history: [],
           author,
-          ...(source ? { derived: true, captures: [...source.captures] } : { captures: [a.id] }),
+          captures,
+          ...(source && { derived: true }),
           status: 'active',
           pin: false,
           links: [],
@@ -660,8 +705,9 @@ export function apply(
       break
     case 'cleanup': {
       const lookup = linkIndex(s)
+      const notes = byId(s.notes)
       for (const entry of a.notes) {
-        const target = note(s, entry.id)
+        const target = notes.get(entry.id)
         check(target && active(target) && target.v === entry.v)
         const current = new Map(
           linkEdits(target.body, lookup, undefined, true).map((e: LinkEdit) => [e.line, e]),
@@ -711,30 +757,12 @@ export function apply(
       break
     }
     case 'prefs':
-      if (
-        [
-          'ai',
-          'organize',
-          'classify',
-          'index',
-          'wiki',
-          'cards',
-          'ask',
-          'feedback',
-          'blocked',
-          'telegram',
-          'webExtract',
-          'pdfExtract',
-          'vision',
-          'ocr',
-          'organizeManual',
-          'notifyCapture',
-        ].some(
-          (k: string) =>
-            JSON.stringify(s.prefs[k as keyof Settings]) !== JSON.stringify(a.data[k as keyof Settings]),
-        )
-      )
-        s.epoch++
+      for (const key of permissionKeys) {
+        if (JSON.stringify(s.prefs[key]) !== JSON.stringify(a.data[key])) {
+          s.epoch++
+          break
+        }
+      }
       s.prefs = a.data
       break
     case 'card': {
@@ -793,27 +821,34 @@ export function apply(
     }
   }
   if (['prefs', 'save', 'relate', 'status', 'delete', 'collection', 'cleanup'].includes(a.op)) {
-    const lookup = linkIndex(s)
+    let lookup: ReturnType<typeof linkIndex> | undefined
     for (const m of s.notes)
       for (const match of m.body.matchAll(/\[\[([^\]]+)]]/g)) {
+        lookup ??= linkIndex(s)
         const t = lookup(match[1])
         if (t && m !== t && !m.links.includes(t.id)) m.links.push(t.id)
       }
+    const index = evidenceIndex(s)
     for (const card of s.cards)
       for (const x of card.sources) {
-        const m = note(s, x.id)
-        if (!allowed(s, m) || m.policy === 'Never' || !m.body.includes(x.quote)) {
+        const m = reviewSource(s, x, index)
+        if (!m) {
           if (!card.stale) card.v++
           card.stale = true
         } else x.v = m.v
       }
-    s.suggestions = s.suggestions.filter(
-      (p: State['suggestions'][number]) =>
-        [p.a, p.b].every((i: string) => allowed(s, note(s, i))) &&
-        note(s, p.a)?.v === p.av &&
-        note(s, p.b)?.v === p.bv &&
-        !s.dismissed.includes([p.a, p.b].sort().join()),
-    )
+    const dismissed = new Set(s.suggestions.length ? s.dismissed : undefined)
+    s.suggestions = s.suggestions.filter((p: State['suggestions'][number]) => {
+      const a = index.notes.get(p.a),
+        b = index.notes.get(p.b)
+      return (
+        allowed(s, a, index) &&
+        a.v === p.av &&
+        allowed(s, b, index) &&
+        b.v === p.bv &&
+        !dismissed.has([p.a, p.b].sort().join())
+      )
+    })
   }
   const r = s.session
   if (r) {

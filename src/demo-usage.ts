@@ -3,31 +3,20 @@ import type { Row } from '../shared/usage'
 
 // Synthetic ledger for the loopback demo. No account, network or persistent writes.
 export function sampleUsage(): Usage {
+  function price(name: string, input: number, cached: number, output: number) {
+    return {
+      version: 'sample-' + name.toLowerCase(),
+      model: 'Example ' + name,
+      input,
+      cached,
+      output,
+      verified: true,
+    }
+  }
   const prices = [
-    {
-      version: 'sample-mini',
-      model: 'Example Mini',
-      input: 750,
-      cached: 75,
-      output: 4500,
-      verified: true,
-    },
-    {
-      version: 'sample-pro',
-      model: 'Example Pro',
-      input: 2500,
-      cached: 250,
-      output: 15000,
-      verified: true,
-    },
-    {
-      version: 'sample-embed',
-      model: 'Example Embed',
-      input: 20,
-      cached: 20,
-      output: 0,
-      verified: true,
-    },
+    price('Mini', 750, 75, 4500),
+    price('Pro', 2500, 250, 15000),
+    price('Embed', 20, 20, 0),
   ]
   const now = Date.now()
   const rows: Row[] = []

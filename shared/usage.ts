@@ -48,22 +48,29 @@ export const money = (n: number) => '$' + (n / 1e9).toFixed(6).replace(/0{1,4}$/
 export function period(rows: Row[], now: number = Date.now()) {
   const date = day(now),
     first = date.slice(0, 8) + '01'
-  const start = Date.parse(first + 'T00:00:00+08:00')
+  const midnight = (d: string) => Date.parse(d + 'T00:00:00+08:00')
+  const start = midnight(first),
+    todayStart = midnight(date)
   const next = new Date(first)
   next.setUTCMonth(next.getUTCMonth() + 1)
   const reset = next.toISOString().slice(0, 10)
-  const month = totals(rows.filter((x: Row) => day(Date.parse(x.at)).startsWith(date.slice(0, 7))))
-  const today = totals(rows.filter((x: Row) => day(Date.parse(x.at)) === date))
+  const end = midnight(reset)
+  const monthRows: Row[] = [],
+    todayRows: Row[] = []
+  for (const row of rows) {
+    const at = Date.parse(row.at)
+    if (at >= start && at < end) monthRows.push(row)
+    if (at >= todayStart && at < todayStart + 86400000) todayRows.push(row)
+  }
+  const month = totals(monthRows)
   return {
     date,
     first,
     month,
-    today,
+    today: totals(todayRows),
     reset,
     tomorrow: day(now + 86400000),
     projection:
-      now - start < 86400000 || !month.attempts
-        ? null
-        : (month.spent * (Date.parse(reset + 'T00:00:00+08:00') - start)) / (now - start),
+      now - start < 86400000 || !month.attempts ? null : (month.spent * (end - start)) / (now - start),
   }
 }
