@@ -517,7 +517,8 @@ test('Ask shows both conflicting sources, rejects bad citations and falls back w
   assert.equal(calls, 0)
 })
 test('changed chunk indexing reuses stored vectors', async () => {
-  const n = setup().notes[0],
+  const state = setup()
+  const n = state.notes[0],
     cache = new Map<string, string>()
   let digest = '',
     calls = 0
@@ -540,8 +541,8 @@ test('changed chunk indexing reuses stored vectors', async () => {
     return schema.parse(Array(1536).fill(1))
   }
   async function indexAll(note: typeof n) {
-    let result = await indexNote(store, note, run)
-    while (typeof result !== 'string') result = await indexNote(store, note, run, result)
+    let result = await indexNote(store, note, run, state.epoch)
+    while (typeof result !== 'string') result = await indexNote(store, note, run, state.epoch, result)
     assert(result)
   }
   await indexAll(n)

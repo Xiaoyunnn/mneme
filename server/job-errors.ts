@@ -18,6 +18,10 @@ const localErrors = new Set([
   'Settlement failed',
   'Context limit',
   'Permissions or version changed',
+  'Indexing permissions changed',
+  'Indexed note version changed',
+  'Indexed note was deleted',
+  'Library changed during indexing',
   'Version changed',
   'Changed before delivery',
   'Conflict',
@@ -86,6 +90,8 @@ const providerCodes = new Set([
   'server_error',
   'billing_hard_limit_reached',
 ])
+
+export class IndexTargetChanged extends Error {}
 
 export class ModelRequestError extends Error {
   constructor(

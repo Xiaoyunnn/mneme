@@ -78,7 +78,9 @@ limit 5;
 
 A queued job’s lease is its earliest start time. A running worker renews its 90-second lease every 30 seconds and at each checkpoint. After three attempts, an expired claim appears as a failed job on the next queue check. **Settings → AI usage → Background jobs** shows the last completed step and the elapsed time for the latest attempt. For interrupted jobs the time ends at the last confirmed update. Check for a delivered message before retrying Telegram.
 
-Indexing saves progress after each passage and yields to the queue after at most three passages. A retry continues from the saved position when the model, note version and permissions still match. Changing the embedding model restarts indexing for that note. Each new embedding still counts toward AI limits.
+Semantic indexing saves progress after each passage and yields to the queue after at most three passages. You can keep working on other notes. When concurrent saves interrupt indexing, Mneme automatically retries from the last checkpoint for up to three job attempts. Retrying a related-note suggestion reuses the saved embeddings.
+
+Editing the indexed note or changing its AI permissions stops work on the old version. Changing the embedding model restarts indexing for that note. For a job already marked **Failed**, choose **Retry job** in Background jobs. It can resume when the model, note version and permissions still match. Each new embedding counts toward AI limits.
 
 If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
 

@@ -1,5 +1,5 @@
 import { type Checkpoint, withLease } from './lease'
-import { jobError } from './job-errors'
+import { IndexTargetChanged, jobError } from './job-errors'
 import { connection, production, env, enqueue, type Store } from './db'
 import { assets } from '../shared/portable'
 import { completion, processExtraction, type Extraction } from './ingest'
@@ -78,6 +78,7 @@ export async function drain(store: Store, limit: number = 4) {
         const msg = e instanceof Error ? e.message : ''
         const retry =
           item.tries < 3 &&
+          !(e instanceof IndexTargetChanged) &&
           !(
             /block|duplicate|disabled|version changed|pricing|unsafe|limit|no readable|needs OCR/i.test(
               msg,

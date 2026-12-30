@@ -20,7 +20,9 @@ import { article } from '../server/extract/web'
 import { readPdf } from '../server/extract/pdf'
 import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
 import { processAI, type AIJob } from '../server/ai'
-import { type Provider, routes } from '../server/meter'
+import { meter, type Provider, routes, vector } from '../server/meter'
+import { IndexTargetChanged, jobError } from '../server/job-errors'
+import { drain } from '../server/jobs'
 import { job, type Store, type Work } from '../server/db'
 import { deliver, receive, type Payload } from '../server/telegram'
 
@@ -424,8 +426,13 @@ test('Telegram validates image documents and retains the original file without r
   }
 })
 
-test('index jobs resume after interruption, limit each claim and search only after the last passage', async () => {
-  const s = capture('One\n\n二\n\nThree\n\n四\n\nFive\n\n六')
+function indexFixture(
+  s: State,
+  hooks: {
+    reserve?: (expected: number) => Promise<string | undefined>
+    search?: () => Promise<{ id: string; part: number; score: number }[]>
+  } = {},
+) {
   s.prefs.index = true
   const f = fixture(s)
   const n = s.notes[0]
@@ -455,10 +462,15 @@ test('index jobs resume after interruption, limit each claim and search only aft
         return {}
       },
     },
-    rpc: async (fn: string, args: { vec: string }) => {
+    rpc: async (fn: string, args: { vec: string; expected: number }) => {
+      if (fn === 'reserve' && hooks.reserve) {
+        const status = await hooks.reserve(args.expected)
+        if (status) return status
+      }
       if (fn === 'find_notes') {
         searches++
         assert.equal(args.vec, cache.values().next().value)
+        if (hooks.search) return hooks.search()
       }
       return f.store.rpc(fn, args)
     },
@@ -467,6 +479,22 @@ test('index jobs resume after interruption, limit each claim and search only aft
     assert(embedding)
     return { value: Array(1536).fill(writes.length + 1), i: 4, c: 0, u: 0, r: 0 }
   }
+  return {
+    store,
+    task,
+    f,
+    embed,
+    writes,
+    get searches() {
+      return searches
+    },
+  }
+}
+
+test('index jobs resume after interruption, limit each claim and search only after the last passage', async () => {
+  const s = capture('One\n\n二\n\nThree\n\n四\n\nFive\n\n六')
+  const index = indexFixture(s)
+  const { store, task, f, embed, writes } = index
   let saved = task
   await assert.rejects(
     processAI(store, task, embed, async (step: string, payload: unknown) => {
@@ -481,14 +509,188 @@ test('index jobs resume after interruption, limit each claim and search only aft
   assert.equal(saved.cursor?.next, 1)
   const next = await processAI(store, saved, embed)
   assert.equal(next?.cursor?.next, 4)
-  assert.equal(searches, 0)
+  assert.equal(index.searches, 0)
   assert.equal(await processAI(store, next!, embed), undefined)
   assert.deepEqual(writes, [0, 1, 2, 3, 4, 5])
   assert.equal(f.settled, 6)
-  assert.equal(searches, 1)
+  assert.equal(index.searches, 1)
   s.prefs.index = false
   await processAI(store, saved, embed)
   assert.equal(f.settled, 6)
+})
+
+test('indexing tolerates unrelated saves during reservation and embedding without extra calls', async () => {
+  const s = capture('One\n\n二')
+  const revisions: number[] = []
+  const { store, task, f, embed, writes } = indexFixture(s, {
+    reserve: async (expected: number) => {
+      revisions.push(expected)
+      if (expected === 1) {
+        await addNote('Other note')
+        return 'disabled'
+      }
+    },
+  })
+  async function addNote(text: string) {
+    const { rev, s } = await store.read()
+    assert(await store.commit(rev, dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text) })))
+  }
+  await processAI(store, task, async (body: object, embedding: boolean) => {
+    await addNote('其他 ' + writes.length)
+    return embed(body, embedding)
+  })
+  assert.deepEqual(revisions, [1, 2, 3])
+  assert.deepEqual(writes, [0, 1])
+  assert.equal(f.state.notes.length, 4)
+  assert.equal(f.settled, 2)
+  assert.equal(f.reservations.length, 2)
+})
+
+test('a conflict saving a related note rechecks the match without repeating paid passages', async () => {
+  const s = dispatch(capture('Related'), { op: 'save', id: uid(), v: 0, data: draft('目标') })
+  const match = s.notes[1]
+  const index = indexFixture(s, {
+    search: async () => {
+      if (index.searches === 1) {
+        const { rev, s } = await index.store.read()
+        const changed = dispatch(s, { op: 'save', id: match.id, v: match.v, data: draft('最新内容') })
+        assert(await index.store.commit(rev, changed))
+      }
+      return [{ id: match.id, part: 0, score: 0.9 }]
+    },
+  })
+  await processAI(index.store, index.task, index.embed)
+  assert.equal(index.searches, 2)
+  assert.equal(index.f.settled, 1)
+  const [suggestion] = index.f.state.suggestions
+  assert.equal(suggestion.av, match.v + 1)
+  assert.match(suggestion.quotes[0], /最新内容/)
+})
+
+test('persistent library contention leaves the completed passage checkpoint ready for retry', async () => {
+  const s = capture('One\n\n二')
+  let conflicts = 0
+  const { store, task, f, embed, writes } = indexFixture(s, {
+    reserve: async (expected: number) => {
+      if (writes.length === 1 && conflicts < 3) {
+        conflicts++
+        assert(await store.commit(expected, f.state))
+        return 'disabled'
+      }
+    },
+  })
+  let saved = task
+  await assert.rejects(
+    processAI(store, task, embed, async (_: string, payload: unknown) => {
+      if (payload) saved = payload as AIJob
+    }),
+    (e: unknown) =>
+      !(e instanceof IndexTargetChanged) && jobError(e) === 'Library changed during indexing',
+  )
+  assert.equal(saved.cursor?.next, 1)
+  await processAI(store, saved, embed)
+  assert.deepEqual(writes, [0, 1])
+  assert.equal(f.settled, 2)
+})
+
+test('the worker automatically requeues a contested final search and keeps its cursor', async () => {
+  const s = dispatch(capture('Related'), { op: 'save', id: uid(), v: 0, data: draft('目标') })
+  const match = s.notes[1]
+  const { store, task, f, embed } = indexFixture(s, {
+    search: async () => [{ id: match.id, part: 0, score: 0.9 }],
+  })
+  let saved = task
+  await assert.rejects(
+    processAI(store, task, embed, async (_: string, payload: unknown) => {
+      if (!payload) return
+      saved = payload as AIJob
+      throw Error('Interrupted after saving the last passage')
+    }),
+    /Interrupted/,
+  )
+  const outcomes: object[] = []
+  for (const tries of [1, 2]) {
+    const queue = [{ kind: 'ai', key: 'index', claim_id: uid(), tries, payload: saved }]
+    await drain({
+      ...store,
+      commit: tries === 1 ? async () => false : store.commit,
+      rpc: async (fn: string, args: { patch: object }) => {
+        if (fn === 'claim') return queue.splice(0)
+        if (fn === 'update_job') {
+          outcomes.push(args.patch)
+          return true
+        }
+        assert.equal(fn, 'find_notes')
+        return store.rpc(fn, args)
+      },
+    } as unknown as Store)
+  }
+  assert.deepEqual(outcomes, [
+    { status: 'ready', error: 'Library changed during indexing' },
+    { status: 'done', step: 'Finished', payload: null },
+  ])
+  assert.equal(f.state.suggestions.length, 1)
+  assert.equal(f.settled, 1)
+})
+
+test('in-flight indexing settles usage and discards results on edits or revoked access', async () => {
+  for (const change of ['edit', 'delete', 'private', 'disable', 'epoch']) {
+    const { store, task, f, embed, writes } = indexFixture(capture('Example'))
+    const expected =
+      change === 'edit'
+        ? 'Indexed note version changed'
+        : change === 'delete'
+          ? 'Indexed note was deleted'
+          : 'Indexing permissions changed'
+    await assert.rejects(
+      processAI(store, task, async (body: object, embedding: boolean) => {
+        const { s, rev } = await store.read()
+        const n = s.notes[0]
+        if (change === 'edit') n.v++
+        if (change === 'delete') s.notes = []
+        if (change === 'private') n.allow = false
+        if (change === 'disable') s.prefs.index = false
+        if (change === 'epoch') s.epoch++
+        assert(await store.commit(rev, s))
+        return embed(body, embedding)
+      }),
+      (e: unknown) => e instanceof IndexTargetChanged && jobError(e) === expected,
+    )
+    assert.equal(f.settled, 1)
+    assert.deepEqual(writes, [])
+  }
+})
+
+test('revocation after reservation releases the unused hold without sending a passage', async () => {
+  const s = capture('Example')
+  const { store, task, f } = indexFixture(s, {
+    reserve: async () => {
+      s.notes[0].allow = false
+      return undefined
+    },
+  })
+  let calls = 0
+  await assert.rejects(
+    processAI(store, task, async () => {
+      calls++
+      throw Error('Unexpected provider request')
+    }),
+    /Indexing permissions changed/,
+  )
+  assert.equal(calls, 0)
+  assert.equal(f.settled, 1)
+})
+
+test('search embeddings still require the original library revision', async () => {
+  const s = capture('Example')
+  const { store, f, embed } = indexFixture(s)
+  const run = meter(store, s, 1, embed)
+  assert(await store.commit(1, s))
+  await assert.rejects(
+    run('index', 'query', vector, routes.embed, true),
+    /Permissions or version changed/,
+  )
+  assert.equal(f.reservations.length, 0)
 })
 
 test('historical classification meters a type-only revision and keeps the original intact', async () => {

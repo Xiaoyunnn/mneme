@@ -30,7 +30,7 @@ import {
   type Feature,
   type Work,
 } from './db'
-import { routes, route, meter, vector, type Run, type Provider } from './meter'
+import { checkIndexTarget, routes, route, meter, vector, type Run, type Provider } from './meter'
 import { consolidate, createArticle, isWiki, wikiEnabled, wikiHits, wikiMatch } from './wiki'
 export { consolidate } from './wiki'
 export const chunks = (n: Note) =>
@@ -314,6 +314,7 @@ export async function indexNote(
   store: Store,
   n: Note,
   run: Run,
+  epoch: number,
   cursor?: IndexCursor,
   saved?: (cursor: IndexCursor, total: number) => Promise<void>,
 ) {
@@ -351,17 +352,66 @@ export async function indexNote(
       digest,
       vec: embedding,
     })
-    if (error) throw Error('Stale chunk')
+    if (error) {
+      checkIndexTarget((await store.read()).s, n, epoch)
+      throw Error('Database unavailable')
+    }
     await saved?.({ model, next: part + 1 }, parts.length)
   }
   if (end < parts.length) return { model, next: end }
   // Keep vectors out of job payloads, even across a retry of the final search.
   if (start) {
     primary = (await cached(hash(parts[0]))) || ''
-    if (!primary) throw Error('Stale chunk')
+    if (!primary) {
+      checkIndexTarget((await store.read()).s, n, epoch)
+      throw Error('Stale chunk')
+    }
   }
   return primary
 }
+
+async function suggestRelated(store: Store, target: Note, epoch: number, vec: string) {
+  // A concurrent save can change a match, dismiss a suggestion or revoke access.
+  // Recompute against the latest snapshot without embedding the note again.
+  retry: for (let attempt = 0; attempt < 3; attempt++) {
+    const { s, rev } = await store.read()
+    const n = checkIndexTarget(s, target, epoch)
+    const hits = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
+      q: n.body.slice(0, 500),
+      vec,
+      which: routes.embed,
+      permitted_only: true,
+    })
+    for (const h of hits) {
+      const m = note(s, h.id)
+      if (
+        !allowed(s, m) ||
+        m.id === n.id ||
+        h.score < 0.72 ||
+        s.dismissed.includes([m.id, n.id].sort().join()) ||
+        s.suggestions.some(
+          (x: State['suggestions'][number]) => [x.a, x.b].includes(m.id) && [x.a, x.b].includes(n.id),
+        )
+      )
+        continue
+      s.suggestions.push({
+        a: m.id,
+        b: n.id,
+        av: m.v,
+        bv: n.v,
+        reason: 'Similar passage · compare for overlap or disagreement',
+        quotes: [chunks(m)[h.part] || m.body, chunks(n)[0]],
+        proposal: n.body,
+      })
+      if (await store.commit(rev, s)) return
+      continue retry
+    }
+    return
+  }
+  checkIndexTarget((await store.read()).s, target, epoch)
+  throw Error('Library changed during indexing')
+}
+
 const classification = z.object({ type: z.enum(kinds) })
 
 // Sample both ends of long notes so conclusions are represented. Bound the
@@ -401,9 +451,9 @@ export async function processAI(
     notes.some((n: Note, i: number) => !allowed(s, n) || n.v !== p.versions[i])
   )
     return
-  const run = meter(store, s, rev, provider),
-    work: Work[] = [],
-    n = notes[0]
+  const n = notes[0]
+  const run = meter(store, s, rev, provider, p.f === 'index' ? n : undefined)
+  const work: Work[] = []
   if (!p.cursor && !p.digest) await checkpoint?.('Checked note permissions')
   if (p.f === 'wiki') {
     const source = notes[1] ?? n
@@ -427,41 +477,18 @@ export async function processAI(
     return
   }
   if (p.f === 'index') {
-    const vec = await indexNote(store, n, run, p.cursor, async (cursor: IndexCursor, total: number) => {
-      await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', { ...p, cursor })
-    })
+    const vec = await indexNote(
+      store,
+      n,
+      run,
+      p.epoch,
+      p.cursor,
+      async (cursor: IndexCursor, total: number) => {
+        await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', { ...p, cursor })
+      },
+    )
     if (typeof vec !== 'string') return { ...p, cursor: vec }
-    if (!vec) return
-    const hits = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
-      q: n.body.slice(0, 500),
-      vec,
-      which: routes.embed,
-      permitted_only: true,
-    })
-    for (const h of hits) {
-      const m = note(s, h.id)
-      if (
-        !allowed(s, m) ||
-        m.id === n.id ||
-        h.score < 0.72 ||
-        s.dismissed.includes([m.id, n.id].sort().join()) ||
-        s.suggestions.some(
-          (x: State['suggestions'][number]) => [x.a, x.b].includes(m.id) && [x.a, x.b].includes(n.id),
-        )
-      )
-        continue
-      s.suggestions.push({
-        a: m.id,
-        b: n.id,
-        av: m.v,
-        bv: n.v,
-        reason: 'Similar passage · compare for overlap or disagreement',
-        quotes: [chunks(m)[h.part] || m.body, chunks(n)[0]],
-        proposal: n.body,
-      })
-      if (!(await store.commit(rev, s))) throw Error('Version changed')
-      break
-    }
+    if (vec) await suggestRelated(store, n, p.epoch, vec)
     return
   }
   if (p.f === 'cards' && notes.length === 1 && !p.advanced && n.policy === 'Generate') {

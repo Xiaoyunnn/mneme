@@ -1,6 +1,6 @@
-import { ModelRequestError } from './job-errors'
+import { IndexTargetChanged, ModelRequestError } from './job-errors'
 import { z } from 'zod'
-import type { Kind, State } from '../shared/core'
+import { allowed, note, type Kind, type Note, type State } from '../shared/core'
 import { env, enabled, hash, type Feature, type Store } from './db'
 import { instructionsFor } from './instructions'
 export const routes = {
@@ -75,7 +75,24 @@ export const vector = z.number().array().length(1536)
 export function bound(body: object, p: Price, output: number) {
   return (Buffer.byteLength(JSON.stringify(body)) + 512) * p.input + output * p.output
 }
-export function meter(store: Store, s: State, rev: number, provider: Provider = openAI) {
+type IndexTarget = Pick<Note, 'id' | 'v'>
+
+export function checkIndexTarget(s: State, target: IndexTarget, epoch: number) {
+  const current = note(s, target.id)
+  if (!current) throw new IndexTargetChanged('Indexed note was deleted')
+  if (s.epoch !== epoch || !enabled(s, 'index') || !allowed(s, current))
+    throw new IndexTargetChanged('Indexing permissions changed')
+  if (current.v !== target.v) throw new IndexTargetChanged('Indexed note version changed')
+  return current
+}
+
+export function meter(
+  store: Store,
+  s: State,
+  rev: number,
+  provider: Provider = openAI,
+  indexTarget?: IndexTarget,
+) {
   return async function run<T>(
     feature: Feature,
     content: unknown,
@@ -137,38 +154,68 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
       ? (textBytes + 512 + p.vision_max_tokens) * p.input + cap * p.output
       : bound(body, p, cap)
     if (!Number.isSafeInteger(reservation)) throw Error('Verify model pricing')
-    const key = hash('v1' + feature + serial + ':' + rev),
-      o = store.o
+    // Only background passage embeddings depend on a single note. Search
+    // embeddings and other requests still require the original vault snapshot.
+    const target = embedding && feature === 'index' ? indexTarget : undefined
+    async function guard() {
+      const latest = await store.read()
+      if (target) checkIndexTarget(latest.s, target, s.epoch)
+      else if (latest.rev !== rev || !enabled(latest.s, feature))
+        throw Error('Permissions or version changed')
+      return latest.rev
+    }
+    const keyFor = (revision: number) => hash('v1' + feature + serial + ':' + revision)
+    const o = store.o
+    const key = keyFor(await guard())
     const cached = await store.db
       .from('responses')
       .select('value')
       .eq('owner', o)
       .eq('key', key)
       .maybeSingle()
-    async function guard() {
-      const latest = await store.read()
-      if (latest.rev !== rev || !enabled(latest.s, feature))
-        throw Error('Permissions or version changed')
+    if (cached.data) {
+      await guard()
+      return schema.parse(cached.data.value)
     }
-    await guard()
-    if (cached.data) return schema.parse(cached.data.value)
+    async function reserve(attempt: number) {
+      let expected = await guard()
+      for (let conflict = 0; conflict < 3; conflict++) {
+        const k = keyFor(expected) + '-' + attempt
+        const status = await store.rpc<string>('reserve', {
+          k,
+          f: feature,
+          ver: p.version,
+          attempt_no: attempt,
+          bound: reservation,
+          monthly: Math.floor(limits.monthly * 1e9),
+          daily: Math.floor(limits.daily * 1e9),
+          attempts: limits.attempts,
+          expected,
+        })
+        if (status === 'pending') return k
+        // A stale revision returns disabled before reserve creates a ledger row.
+        // Retry only when a new snapshot still permits this exact passage.
+        if (target && status === 'disabled') {
+          const latest = await guard()
+          if (latest !== expected) {
+            expected = latest
+            continue
+          }
+        }
+        throw Error(status + ' · see AI usage')
+      }
+      throw Error('Library changed during indexing')
+    }
     const retries = Math.max(0, Math.min(2, Number(env.AI_MAX_RETRIES ?? 2)))
     for (let attempt = 0; attempt <= retries; attempt++) {
-      await guard()
-      const k = key + '-' + attempt
-      const status = await store.rpc<string>('reserve', {
-        k,
-        f: feature,
-        ver: p.version,
-        attempt_no: attempt,
-        bound: reservation,
-        monthly: Math.floor(limits.monthly * 1e9),
-        daily: Math.floor(limits.daily * 1e9),
-        attempts: limits.attempts,
-        expected: rev,
-      })
-      if (status !== 'pending') throw Error(status + ' · see AI usage')
-      await guard()
+      const k = await reserve(attempt)
+      try {
+        await guard()
+      } catch (error) {
+        // No provider request has left the worker, so this hold is safe to release.
+        await store.rpc('settle', { k, i: 0, c: 0, u: 0, r: 0, failed: true })
+        throw error
+      }
       let result: Result
       try {
         result = await provider(body, embedding)
@@ -181,9 +228,11 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
       const parsed = schema.safeParse(embedding ? result.value : safeJSON(result.value))
       if (!(await store.rpc('settle', { k, i, c, u, r, failed: !parsed.success })))
         throw Error('Settlement failed')
-      await guard()
+      const current = await guard()
       if (!parsed.success) throw Error('Invalid response')
-      await store.db.from('responses').upsert({ owner: o, key, rev, value: parsed.data })
+      await store.db
+        .from('responses')
+        .upsert({ owner: o, key: keyFor(current), rev: current, value: parsed.data })
       await guard()
       return parsed.data
     }
