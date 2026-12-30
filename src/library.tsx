@@ -569,11 +569,15 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
                 <Pencil />
               </Link>
             </div>
-            {n.tags.map((t) => (
-              <Link className="note-tag" key={t} to={'/library?tag=' + encodeURIComponent(t)}>
-                <b>#{t}</b>
-              </Link>
-            ))}
+            {n.tags.length > 0 && (
+              <div className="note-tags">
+                {n.tags.map((t) => (
+                  <Link className="note-tag" key={t} to={'/library?tag=' + encodeURIComponent(t)}>
+                    <b>#{t}</b>
+                  </Link>
+                ))}
+              </div>
+            )}
             <Content n={n} />
             {links.length > 0 && (
               <details open>
