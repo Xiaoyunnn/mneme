@@ -66,6 +66,7 @@ const noteSchema = version.extend({
   pin: flag,
   links: id.array(),
   merged: id.optional(),
+  derived: flag.optional(),
 })
 export type Note = z.infer<typeof noteSchema>
 const source = z.object({ id, v: num, quote: str.min(1) })
@@ -217,6 +218,7 @@ export const operation = z.discriminatedUnion('op', [
       raw: str.optional(),
       created: num.optional(),
       capture: id.optional(),
+      derivedFrom: z.object({ id, v: num }).optional(),
     })
     // A new editor note needs both fields. Captures and imports supply their own source.
     .refine((a) => a.v !== 0 || !!a.source || hasNoteContent(a.data), 'Enter a title and body.'),
@@ -298,10 +300,13 @@ export const searchText = (n: Draft) => [n.title, ...n.aliases, ...n.tags, n.bod
 export const matches = (n: Draft, q: string) => normalize(searchText(n)).includes(normalize(q))
 export function resolve(s: State, name: string) {
   const key = normalize(name.split(/[|#]/)[0].replace(/\.md$/i, ''))
+  const target = /^mneme:([0-9a-f-]{36})$/.exec(key)?.[1]
   const candidates = s.notes.filter(
     (n) =>
       n.status !== 'trash' &&
-      [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some((t) => t && normalize(t) === key),
+      (target
+        ? n.id === target
+        : [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some((t) => t && normalize(t) === key)),
   )
   let n = candidates.length === 1 ? candidates[0] : undefined
   for (let i = 0; n?.merged && i < s.notes.length; i++) n = note(s, n.merged)
@@ -484,8 +489,28 @@ export function apply(
   switch (a.op) {
     case 'save': {
       check((n?.v ?? 0) === a.v)
+      // A derived article shares the original evidence. Never record generated text as a capture.
+      const source = a.derivedFrom && note(s, a.derivedFrom.id)
+      if (a.derivedFrom) {
+        check(
+          author === 'AI' &&
+            s.prefs.ai &&
+            s.prefs.wiki &&
+            allowed(s, source) &&
+            source !== n &&
+            source.v === a.derivedFrom.v &&
+            (!n || allowed(s, n)) &&
+            inCollection(a.data.folder, 'Wiki') &&
+            (!n || n.folder === a.data.folder) &&
+            !a.source &&
+            !a.raw &&
+            hasNoteContent(a.data),
+        )
+      }
       if (n) {
-        if (a.source === 'Obsidian') {
+        if (source) {
+          revise(n, a.data, author, now, [...new Set([...n.captures, ...source.captures])])
+        } else if (a.source === 'Obsidian') {
           const source = uid()
           s.captures.push({
             raw: a.data.body,
@@ -500,14 +525,15 @@ export function apply(
       } else {
         const raw = a.raw ?? a.data.body,
           at = a.created ?? now
-        s.captures.push({
-          raw,
-          at,
-          source: a.source || 'Web',
-          id: a.id,
-          language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
-          files: a.data.files,
-        })
+        if (!source)
+          s.captures.push({
+            raw,
+            at,
+            source: a.source || 'Web',
+            id: a.id,
+            language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
+            files: a.data.files,
+          })
         s.notes.unshift({
           ...a.data,
           id: a.id,
@@ -516,11 +542,17 @@ export function apply(
           at,
           history: [],
           author,
-          captures: [a.id],
+          ...(source ? { derived: true, captures: [...source.captures] } : { captures: [a.id] }),
           status: 'active',
           pin: false,
           links: [],
         })
+      }
+      if (source) {
+        const article = note(s, a.id)
+        check(allowed(s, article))
+        if (!article.links.includes(source.id)) article.links.push(source.id)
+        s.dismissed.push([article.id, source.id].sort().join())
       }
       break
     }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PDFDocument, createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas'
-import { empty, draft, uid, dispatch, schema, type State, type Asset } from '../shared/core'
+import { allowed, empty, draft, uid, dispatch, note, resolve, schema, type State, type Asset } from '../shared/core'
 import { assets, pack } from '../shared/portable'
 import { prepare } from '../scripts/initial-import'
 import { article } from '../server/extract/web'
@@ -9,7 +9,7 @@ import { readPdf } from '../server/extract/pdf'
 import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
 import { processAI, type AIJob } from '../server/ai'
 import { type Provider, routes } from '../server/meter'
-import { type Store, type Work } from '../server/db'
+import { job, type Store, type Work } from '../server/db'
 import { deliver, receive, type Payload } from '../server/telegram'
 
 Object.assign(process.env, {
@@ -526,4 +526,159 @@ test('classification skips revoked or excluded notes and rejects invalid model t
   assert.equal(f.reservations.length, 0)
   await assert.rejects(processAI(f.store, task, invalid), /Invalid response/)
   assert.equal(f.state.notes[0].v, n.v)
+})
+
+function wikiFixture() {
+  const s = capture('缓存 keys expire after 60 seconds.')
+  Object.assign(s.prefs, { organize: true, wiki: true })
+  const [source] = s.notes
+  const organized = {
+    title: 'Cache expiry notes',
+    type: 'Knowledge',
+    folder: 'Engineering',
+    tags: ['缓存'],
+    summary: '',
+    markdown: source.body,
+    questions: [],
+    review: false,
+    candidate: '',
+    related: [] as string[],
+    reason: 'Expiry',
+  }
+  const create = {
+    certain: true,
+    title: '缓存',
+    markdown: 'Keys expire after 60 seconds.',
+    quote: source.body,
+  }
+  const task = job(s, 'organize', [source]).payload as AIJob
+  return { s, source, organized, create, task }
+}
+
+test('a metered Wiki creation shares raw captures, keeps stable citations and respects privacy changes', async () => {
+  const { s, source, organized, create, task } = wikiFixture()
+  const f = fixture(s)
+  await processAI(f.store, task, provider({ ...organized, folder: 'Wiki' }))
+  const wiki = f.work[0].payload as AIJob
+  assert.equal(wiki.f, 'wiki')
+  assert.deepEqual(wiki.ids, [source.id])
+  await processAI(f.store, wiki, provider(create))
+  const [article, original] = f.state.notes
+  assert.equal(article.folder, 'Wiki')
+  assert.equal(article.title, create.title)
+  assert.equal(original.folder, 'Inbox')
+  assert.equal(original.status, 'active')
+  assert.deepEqual(article.captures, [source.id])
+  assert.deepEqual(f.state.captures, s.captures)
+  assert.deepEqual(article.links, [original.id])
+  assert.deepEqual(
+    f.reservations.map((r) => r.f),
+    ['organize', 'wiki'],
+  )
+  assert.equal(f.work.length, 1)
+  const ref = article.body.match(/\[\[([^\]]+)\]\]/)![1]
+  const hidden = dispatch(f.state, {
+    op: 'save',
+    id: original.id,
+    v: original.v,
+    data: { ...original, title: 'Renamed', allow: false },
+  })
+  assert.equal(resolve(hidden, ref)?.id, original.id)
+  assert(!allowed(hidden, note(hidden, article.id)))
+  const deleted = dispatch(hidden, { op: 'delete', id: original.id, v: original.v + 1 })
+  assert(!deleted.notes[0].body.includes(source.id))
+  assert(!allowed(deleted, deleted.notes[0]))
+  const zip = await pack(deleted, async () => new Blob())
+  const restored = prepare(Buffer.from(JSON.stringify({ version: 1, state: deleted })), Buffer.from(zip))
+  assert.equal(restored.state.notes[0].id, article.id)
+})
+
+test('one capture updates multiple Wiki sections, preserving later sections, source versions and other notes', async () => {
+  const { s, source, organized, task } = wikiFixture()
+  const body = '## TTL\n\nKeys expire.\n\n## Other\n\nKeep this paragraph.'
+  let state = s
+  for (const [title, folder] of [
+    ['缓存', 'Wiki'],
+    ['keys', 'Wiki/Systems'],
+    ['keys', 'Private'],
+  ]) {
+    state = dispatch(
+      state,
+      { op: 'save', id: uid(), v: 0, data: { ...draft(body + '\n' + title, folder), title } },
+      100,
+    )
+  }
+  const [hidden, a, b] = state.notes
+  hidden.allow = false
+  const f = fixture(state)
+  await processAI(f.store, task, async (request, embedding) => {
+    assert(!JSON.stringify(request).includes(hidden.id))
+    assert.match(JSON.stringify(request), /wikiTitle/)
+    return provider({ ...organized, candidate: a.id, related: [a.id, b.id, hidden.id] })(
+      request,
+      embedding,
+    )
+  })
+  assert.equal(f.work.length, 2)
+  const response = {
+    relationship: 'complementary',
+    certain: true,
+    addition: 'TTL is 60 seconds.',
+    quotes: ['Keys expire.', source.body],
+  }
+  for (const w of f.work) await processAI(f.store, w.payload as AIJob, provider(response))
+  for (const before of [a, b]) {
+    const article = note(f.state, before.id)!
+    assert.match(
+      article.body,
+      /Keys expire\.\n\nTTL is 60 seconds\.\n\nSource: \[\[mneme:.*\]\]\n\n## Other/,
+    )
+    assert.equal(article.created, 100)
+    assert(article.at > article.created)
+    assert.equal(article.history[0].body, before.body)
+    assert.equal(article.v, 2)
+    assert.deepEqual(article.captures, [before.id, source.id])
+  }
+  assert.equal(note(f.state, source.id)?.v, 2)
+  assert.deepEqual(note(f.state, hidden.id), hidden)
+  assert.deepEqual(f.state.captures, state.captures)
+  await processAI(f.store, f.work[0].payload as AIJob, provider(response))
+  assert.equal(f.settled, 3)
+})
+
+test('Wiki jobs avoid stale writes, blocked collections and duplicate topics', async () => {
+  const { s, task, organized, create, source } = wikiFixture()
+  const f = fixture(s)
+  await processAI(f.store, task, provider(organized))
+  const wiki = f.work[0].payload as AIJob
+  const edited = fixture(
+    dispatch(f.state, { op: 'save', id: source.id, v: 2, data: draft('Manual edit') }),
+  )
+  await processAI(edited.store, wiki, provider(create))
+  assert.equal(edited.settled, 0)
+  const blocked = fixture(structuredClone(f.state))
+  blocked.state.prefs.blocked = ['Wiki']
+  await processAI(blocked.store, wiki, provider(create))
+  assert.equal(blocked.settled, 0)
+  await processAI(f.store, wiki, provider({ ...create, certain: false }))
+  assert.equal(f.state.notes.length, 1)
+  const existing = fixture(
+    dispatch(f.state, { op: 'save', id: uid(), v: 0, data: { ...draft('TTL', 'Wiki'), title: '缓存' } }),
+  )
+  await processAI(existing.store, wiki, provider(create))
+  assert.equal(existing.state.notes.length, 2)
+  const comparison = existing.work[0].payload as AIJob
+  assert.deepEqual(comparison.ids, [existing.state.notes[0].id, source.id])
+  await processAI(
+    existing.store,
+    comparison,
+    provider({
+      relationship: 'conflicting',
+      quotes: ['TTL', source.body],
+      certain: true,
+      addition: 'TTL changed.',
+    }),
+  )
+  assert.equal(existing.state.suggestions[0].reason, 'conflicting')
+  assert.equal(existing.state.notes[0].v, 1)
 })

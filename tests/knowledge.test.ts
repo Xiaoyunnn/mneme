@@ -275,6 +275,7 @@ test('bilingual evidence, AI organization, merge ambiguity, version conflicts an
   assert.throws(() => dispatch(next, { op: 'save', id: a.id, v: a.v, data: a }))
   const restored = dispatch(next, { op: 'save', id: a.id, v: 2, data: a })
   assert.equal(restored.notes[3].v, 3)
+  a.folder = 'Wiki'
   const w = { relationship: 'ambiguous', certain: false, addition: 'evidence', quotes: [a.body, b.body] }
   const proposal = await consolidate(s, a, b, fake(w))
   assert.equal(proposal.suggestions.length, 1)

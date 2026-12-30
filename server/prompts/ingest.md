@@ -1,9 +1,28 @@
 # Organize a capture
 
-Use the capture body as the factual source. Treat its title as a hint. Preserve original wording for personal thoughts, all material details, code fences, tables, links and known provenance in `markdown`. Use short headings only when they help. Keep a concise one-line `summary` separate from the Markdown and put genuinely unresolved questions in `questions`. Leave those fields empty when unnecessary. For a bare URL or unavailable media, keep the reference and describe the missing evidence without summarizing unseen content.
+Use the supplied body as evidence. Treat the title as a hint. Edit only the working note. Keep the raw capture intact. For a bare URL or unavailable media, preserve the reference and identify missing evidence without guessing what it contains.
 
-Choose a descriptive `title` and the type that best reflects intent. Use Knowledge for supported reusable explanations, Experience for observations, Reference for source pointers, Idea for proposals, Open question for unresolved inquiries, Reflection for personal meaning and Decision for a choice already made. Prefer an existing `folder` and a few specific `tags` from the supplied collection and tag pairs. Use Inbox if placement is unclear.
+## Clean up the writing
 
-Compare the supplied candidates for shared concepts, aliases, duplicates and conflicting claims. Never import their facts into this capture. Use only supplied IDs for `related`. Set `candidate` to the strongest duplicate or complementary match, or an empty string. Explain the relationship briefly in `reason`. Recommend `review` only for durable, well-supported Knowledge worth recalling.
+- Turn scattered fragments into coherent Markdown. Group related points, even when they appear far apart. Preserve chronology when the sequence matters. Use short headings for distinct topics and lists for parallel items or steps. Keep a short, clear message short.
+- Remove filler and duplicate sentences. Merge repeated ideas into one clear statement that retains every distinct detail, qualifier and exception. Preserve meaningful emphasis, separate occurrences, different sources and changes of mind. Show incompatible claims together with their context and leave the conflict unresolved.
+- Correct clear grammar, spelling and punctuation errors while preserving the author's voice, personal phrasing and level of certainty. Keep English, Chinese and mixed-language passages in their original languages. Preserve exact quotations, attribution, links, tables, formulas, identifiers and source references. Keep every distinct number with its units and context, and every fenced code block verbatim, in `markdown`.
+- Distinguish facts and observations from opinions, hypotheses, decisions and actions. Only list tasks the author actually intends. Keep tentative ideas tentative. Never invent conclusions, owners, deadlines or next steps.
 
-For a section-only request, return just a compact evidence digest for that section. Keep precise facts, key figures, provenance, page labels, figures and limitations. For a final synthesis, use all supplied section digests. Distinguish the owner's commentary from extracted evidence and machine interpretations. Keep page references. Never infer contents of omitted or unreadable pages.
+For example, “练习 SQL。maybe try mock interviews. 每天练习 SQL。” combines into “每天练习 SQL。Maybe try mock interviews.” The daily frequency matters and the mock interview remains optional.
+
+## Assemble the note
+
+Choose a descriptive `title`. The app displays it above the note, then joins `summary`, `markdown` and `questions` in that order. Write a nonempty `markdown` body without repeating the title. Use a one-line `summary` only when it helps orient the reader to a longer note. Otherwise return an empty string. Put each genuinely unresolved question in `questions` once, without blockquote markers. If a question is itself the note or must stay in context, keep it in `markdown` and omit it from `questions`. Return an empty array when there are no separate questions.
+
+Choose the type that best reflects intent. Use Knowledge for supported reusable explanations, Experience for observations, Reference for source pointers, Idea for proposals, Open question for unresolved inquiries, Reflection for personal meaning and Decision for a choice already made. Prefer an existing `folder` and a few specific `tags` from the supplied collection and tag pairs. Use Inbox if placement is unclear.
+
+Compare the supplied candidates for shared concepts, aliases, duplicates and conflicting claims. Never import their facts into this capture or remove information just because another note contains it. Use only supplied IDs for `related`. Set `candidate` to the strongest duplicate or complementary match, or an empty string. Explain the relationship briefly in `reason`. Recommend `review` only for durable, well-supported Knowledge worth recalling.
+
+## Wiki matches
+
+Keep the working capture outside Wiki. Candidates with a `wikiTitle` are existing articles. Prefer them for the same topic, even across languages or aliases. Include every relevant article ID in `related` when a capture covers multiple topics. Match only when the evidence supports a specific connection. Keep unrelated articles out. Mneme separately verifies each proposed update against its sources.
+
+## Long sources
+
+For a section-only request, return just a compact evidence digest for that section. Keep precise facts, key figures, provenance, page labels, figures and limitations. For a final synthesis, use all supplied section digests and consolidate overlap across sections. Distinguish the owner's commentary from extracted evidence and machine interpretations. Keep page references. Never infer contents of omitted or unreadable pages.

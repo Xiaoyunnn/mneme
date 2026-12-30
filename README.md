@@ -29,6 +29,14 @@ Use **Settings → Source ingestion** to opt in for new Quick Capture and Telegr
 
 The web app shows progress for the latest queued Quick Capture on Today. For other jobs see **Settings → AI usage** and refresh or retry. The first 6,000 bytes of text are available in the note before optional organization. **Original captures → Read extracted text** opens the full private extraction. Text is capped at 350,000 bytes, and website downloads at 2 MB. Unsupported or oversized sources leave the saved original intact. Back up both the Markdown ZIP and JSON to preserve the text files and their references. The local demo saves settings and notes only. See [production setup](DEPLOYMENT.md#source-ingestion) for worker and model configuration.
 
+## Wiki updates and dates
+
+Enable **Enable AI**, **Organize new captures** and **Automatic Wiki updates** under **Settings → Privacy & AI**. **Organize manual notes** also includes new notes written in the editor. Existing imports stay unchanged until you request organization. Each Wiki comparison or creation uses the AI budget.
+
+Mneme keeps the organized source and its original capture. It prioritizes matches in **Wiki** and its subcollections and can compare one capture with several articles. For an unambiguous new fact, Mneme inserts the detail beside the matching passage with a source link. Duplicates, conflicts and uncertain matches go to review. Other collections receive suggestions. When there is no matching article, a well-supported Knowledge note can start a new article in **Wiki**. Private notes, excluded collections and stale versions are skipped. Version history retains previous text.
+
+Open any Wiki collection in Library and choose **Wiki index** for an alphabetical list grouped by collection. This index reflects current active notes, including manual edits and renames. It uses no model calls or separate index note. The Library list shows the last modification time, newest first. Use the arrow to reverse it. An edited article shows both creation and update dates.
+
 ## Permanent deletion
 
 Deleting a note or collection requires confirmation and cannot be undone. Collection deletion includes subcollections and their notes, including archived notes and earlier Trash entries in those collections. Mneme removes affected review cards, review history and links. Incoming wiki links become plain text. Files still used by other notes are retained. Unused files are queued for cleanup after sync. Previously exported backups remain unchanged.
@@ -73,7 +81,7 @@ Open this checkout in Codex and supply the sources or an authorized export. The 
 - `$mneme-query What did I observe about daily volume? Cite the supporting passages.`
 - `$mneme-lint Check this export for broken links, conflicting claims and stale cards.`
 
-Each skill lives in [skills/](skills/) with a discovery link under `.agents/skills/`. Edit the [shared and task instructions](server/prompts/) to change the guidance used by both Codex and the server. The server loads them for organization, pairwise wiki comparison, Ask, card generation and feedback. The full library audit runs in Codex. Ordinary imports retain their existing behavior and AI remains opt-in.
+Each skill lives in [skills/](skills/) with a discovery link under `.agents/skills/`. Edit the [shared and task instructions](server/prompts/) to change the guidance used by both Codex and the server. The server loads them for organization, Wiki creation and comparison, Ask, card generation and feedback. The full library audit runs in Codex. Ordinary imports retain their existing behavior and AI remains opt-in.
 
 The skills do not grant access to a hosted library. Keep private data outside the repository. For an existing library, preview a vault ZIP in **Settings → Obsidian & backup** and review any conflicts before importing.
 

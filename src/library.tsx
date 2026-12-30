@@ -1,5 +1,6 @@
 import { AsyncButton } from './async-button'
 import {
+  Fragment,
   useState,
   useEffect,
   useLayoutEffect,
@@ -47,6 +48,7 @@ import {
 } from './ui'
 import {
   day,
+  inCollection,
   uid,
   kinds,
   types,
@@ -501,6 +503,25 @@ function Evidence({ n }: { n: Note }) {
   )
 }
 
+function ArticleDates({ created, at }: Note) {
+  const changed = created !== at
+  const sameDay = changed && day(created, zone) === day(at, zone)
+  const format = new Intl.DateTimeFormat('en-US', {
+    dateStyle: 'medium',
+    timeZone: zone,
+    timeStyle: sameDay ? 'medium' : undefined,
+  })
+  return (
+    <>
+      <time dateTime={new Date(created).toISOString()}>
+        {changed && 'Created '}
+        {format.format(created)}
+      </time>
+      {changed && <time dateTime={new Date(at).toISOString()}>Updated {format.format(at)}</time>}
+    </>
+  )
+}
+
 const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
   const withCollection = useCollectionPath()
   const loc = useLocation(),
@@ -540,18 +561,10 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
             <div className="metadata">
               <Link to={withCollection('?source')}>
                 <Send />
-                {raw?.source}
-              </Link>{' '}
-              ·{' '}
-              <span>
-                {new Date(n.created).toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                  timeZone: zone,
-                })}
-              </span>{' '}
-              · <span>{Math.ceil(n.body.length / 350) || 1} min read</span>
+                {raw?.source || 'Sources'}
+              </Link>
+              <ArticleDates {...n} />
+              <span>{Math.ceil(n.body.length / 350) || 1} min read</span>
               <Link to={withCollection('?edit')} state={{ fromApp: true }} aria-label="Edit">
                 <Pencil />
               </Link>
@@ -629,6 +642,37 @@ function Suggestions({ n, state }: { n: Note; state: State }) {
 let scroll = 0,
   query = '',
   filter = 'All notes'
+function WikiIndex({ notes }: { notes: Note[] }) {
+  const [open, setOpen] = useState(false)
+  const articles = useMemo(
+    () =>
+      open
+        ? notes
+            .filter((n) => active(n) && inCollection(n.folder, 'Wiki'))
+            .sort((a, b) => a.folder.localeCompare(b.folder) || title(a).localeCompare(title(b)))
+        : [],
+    [notes, open],
+  )
+  return (
+    <>
+      <button className="wiki-index" onClick={() => setOpen(true)}>
+        Wiki index
+      </button>
+      <Modal title="Wiki index" open={open} onClose={() => setOpen(false)}>
+        {articles.map((n, i) => (
+          <Fragment key={n.id}>
+            {articles[i - 1]?.folder !== n.folder && <h3>{n.folder}</h3>}
+            <Link to={url(n) + '?folder=' + encodeURIComponent(n.folder)} onClick={() => setOpen(false)}>
+              {title(n)}
+            </Link>
+          </Fragment>
+        ))}
+        {!articles.length && <p>No active Wiki articles.</p>}
+      </Modal>
+    </>
+  )
+}
+
 export default function Library() {
   const withCollection = useCollectionPath()
   const { id } = useParams(),
@@ -681,6 +725,7 @@ export default function Library() {
             (category === 'All notes' || category === n.type || (category === 'Bookmarks' && n.pin))
       return visible && (!term || hits?.has(n.id) || normalize(searchText(n)).includes(term))
     })
+    filtered.sort((a, b) => b.at - a.at)
     return reverse ? filtered.reverse() : filtered
   }, [notes, deferred, hits, folder, tag, category, reverse])
   const n = id ? note(s, id) : list[0]
@@ -746,10 +791,11 @@ export default function Library() {
               </optgroup>
             </select>
           </label>
+          {folder && inCollection(folder, 'Wiki') && <WikiIndex notes={notes} />}
           <button
             aria-label="Reverse order"
             aria-pressed={reverse}
-            title="Reverse order"
+            title={reverse ? 'Last modified · oldest first' : 'Last modified · newest first'}
             onClick={() => toggle(!reverse)}
           >
             {reverse ? <ArrowUp /> : <ArrowDown />}
@@ -791,7 +837,7 @@ const NoteRows = memo(function NoteRows({
     <>
       {list.map((m) => (
         <Link to={withCollection(url(m))} key={m.id} aria-current={selected === m ? 'page' : undefined}>
-          <NoteSummary note={m} time={when(m.created)} preview />
+          <NoteSummary note={m} time={when(m.at)} preview />
         </Link>
       ))}
       {!list.length && <p className="text-center">No matching notes.</p>}

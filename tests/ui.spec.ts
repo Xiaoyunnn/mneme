@@ -1016,3 +1016,81 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
 })
+
+test('Library sorts by last edit and shows the original date alongside the update', async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1280, height: 800 })
+  await p.goto('/library')
+  const rows = p.locator('.list > div > a')
+  const oldest = rows.last()
+  const title = await oldest.locator('strong').innerText()
+  await oldest.click()
+  await expect(p.locator('.reader h1')).toHaveText(title)
+  const dates = p.locator('.metadata time')
+  await expect(dates).toHaveCount(1)
+  const created = await dates.first().getAttribute('datetime')
+  await p.clock.setFixedTime(new Date('2026-12-28T03:25:00Z'))
+  await p.getByLabel('Edit', { exact: true }).click()
+  await p.getByLabel('Markdown').fill('Updated observation')
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(rows.first().locator('strong')).toHaveText(title)
+  await expect(rows.first().locator('time')).toHaveText(/11:25/)
+  await expect(dates).toHaveText([/^Created /, /^Updated /])
+  await expect(dates.first()).toHaveAttribute('datetime', created!)
+  await expect(dates.last()).toHaveAttribute('datetime', '2026-12-28T03:25:00.000Z')
+  await p.getByLabel('Reverse order').click()
+  await expect(rows.last().locator('strong')).toHaveText(title)
+  await p.setViewportSize({ width: 320, height: 800 })
+  await expect(dates.last()).toBeVisible()
+  expect(await p.locator('.metadata').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
+
+test('Wiki index links active articles across collections and follows edits', async ({ page: p }) => {
+  for (const [title, folder] of [
+    ['Zebra', 'Wiki'],
+    ['Alpha', 'Wiki'],
+    ['交易', 'Wiki/Notes'],
+  ]) {
+    await p.goto('/library/new?folder=' + encodeURIComponent(folder))
+    await p.getByLabel('Title', { exact: true }).fill(title)
+    await p.getByLabel('Markdown').fill('Synthetic article')
+    await p.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(p.locator('.reader h1')).toHaveText(title)
+  }
+  await p.goto('/library?folder=Wiki')
+  const index = p.getByRole('button', { name: 'Wiki index' })
+  const links = p.getByRole('dialog').getByRole('link')
+  await index.click()
+  await expect(links).toHaveText(['Alpha', 'Zebra', '交易'])
+  await links.last().click()
+  await expect(p.locator('.reader h1')).toHaveText('交易')
+  await p.getByLabel('Edit', { exact: true }).click()
+  await p.getByLabel('Title', { exact: true }).fill('交易规则')
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(p.locator('.reader h1')).toHaveText('交易规则')
+  await p.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').click()
+  await index.click()
+  await expect(links.last()).toHaveText('交易规则')
+})
+
+test('Wiki source links survive a rename and same-day edits display both times', async ({ page: p }) => {
+  await p.goto('/library/new')
+  const save = p.getByRole('button', { name: 'Save', exact: true })
+  await p.getByLabel('Title', { exact: true }).fill('Original source')
+  await p.getByLabel('Markdown').fill('Source observation')
+  await save.click()
+  await expect(p.locator('.reader h1')).toHaveText('Original source')
+  const id = new URL(p.url()).pathname.split('/').pop()
+  await p.clock.setFixedTime(new Date('2026-12-28T03:25:00Z'))
+  await p.getByLabel('Edit', { exact: true }).click()
+  await p.getByLabel('Title', { exact: true }).fill('Renamed source')
+  await save.click()
+  await expect(p.locator('.metadata time')).toHaveText([/Created .*10:24/, /Updated .*11:25/])
+  await p.goto('/library/new?folder=Wiki')
+  await p.getByLabel('Title', { exact: true }).fill('Topic')
+  await p.getByLabel('Markdown').fill('Evidence\n\nSource: [[mneme:' + id + '|Original source]]')
+  await save.click()
+  await p.locator('.prose').getByRole('link', { name: 'Original source' }).click()
+  await expect(p.locator('.reader h1')).toHaveText('Renamed source')
+})

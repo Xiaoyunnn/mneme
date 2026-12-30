@@ -854,6 +854,11 @@ time,
 .list > header {
   margin-inline: 6px;
 }
+.wiki-index {
+  margin-left: auto;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
 .list h1 {
   margin-right: auto;
   font-size: 1.625rem;
@@ -994,7 +999,7 @@ time,
 .metadata {
   margin: 4px 0;
   font-size: 0.88rem;
-  gap: 14px;
+  gap: 4px 14px;
   flex-wrap: wrap;
 }
 .metadata a {
@@ -1743,6 +1748,9 @@ form:not(.capture, .stack) {
   }
   .metadata {
     gap: 6px;
+  }
+  .metadata a:last-child {
+    margin-right: 0;
   }
   .cardbar {
     flex-wrap: wrap;

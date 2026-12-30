@@ -40,7 +40,11 @@ export function prepare(json: Buffer, zip: Buffer) {
       'Missing linked note.',
     )
     for (const v of [n, ...n.history]) {
-      check(v.captures.length && v.captures.every((id) => captures.has(id)), 'Missing capture.')
+      // A derived Wiki article can outlive its last permanently deleted source.
+      check(
+        (n.derived || v.captures.length) && v.captures.every((id) => captures.has(id)),
+        'Missing capture.',
+      )
     }
   }
   for (const c of s.cards) {

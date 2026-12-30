@@ -158,5 +158,48 @@ test('review instructions retain cross-note parameters and consolidation require
     })
   }
   await generate(s, notes, true, run)
+  notes[0].folder = 'Wiki'
   await assert.rejects(consolidate(s, notes[0], notes[1], run), /Missing evidence/)
+})
+
+test('Wiki edits only add new paragraphs beside a unique quotation and keep unsafe edits for review', async () => {
+  const s = setup()
+  const [article, source] = s.notes
+  article.folder = 'Wiki'
+  article.body = '## 已知\n\nA fact.\n\nSource: [[First]]\n\n## Other\n\nAnother fact.'
+  source.body = 'A fact. 新证据 12 次。'
+  const compare =
+    (addition: string): Run =>
+    async (_feature, _data, schema) =>
+      schema.parse({
+        relationship: 'complementary',
+        certain: true,
+        addition,
+        quotes: ['A fact.', source.body],
+      })
+  const updated = await consolidate(
+    s,
+    article,
+    source,
+    compare('A fact.\n\n新证据 12 次。\n\n新证据 12 次。'),
+  )
+  const text = updated.notes[0].body
+  assert.equal(text.match(/新证据/g)?.length, 1)
+  assert.equal(text.match(/A fact/g)?.length, 1)
+  assert(text.indexOf('[[First]]') < text.indexOf('新证据'))
+  assert(text.indexOf('新证据') < text.indexOf('## Other'))
+  assert.equal(await consolidate(s, article, source, compare('A fact.')), s)
+  const unsupported = await consolidate(s, article, source, compare('新证据 2 次。'))
+  assert.equal(unsupported.notes[0].v, article.v)
+  assert.equal(unsupported.suggestions.length, 1)
+  article.body += '\n\nA fact.'
+  const ambiguous = await consolidate(s, article, source, compare('新证据 12 次。'))
+  assert.equal(ambiguous.notes[0].v, article.v)
+  assert.equal(ambiguous.suggestions.length, 1)
+  const long = await consolidate(s, article, source, async () => {
+    throw Error('Context limit')
+  })
+  assert.match(long.suggestions[0].reason, /compare manually/)
+  article.folder = 'Personal'
+  await assert.rejects(consolidate(s, article, source, compare('新证据 12 次。')), /Restricted/)
 })

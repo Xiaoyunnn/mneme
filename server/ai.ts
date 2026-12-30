@@ -2,6 +2,7 @@ import type { Checkpoint } from './lease'
 import { z } from 'zod'
 import {
   allowed,
+  inCollection,
   uid,
   normalize,
   kinds,
@@ -28,6 +29,8 @@ import {
   type Work,
 } from './db'
 import { routes, route, meter, vector, type Run, type Provider } from './meter'
+import { consolidate, createArticle, isWiki, wikiEnabled, wikiHits, wikiMatch } from './wiki'
+export { consolidate } from './wiki'
 export const chunks = (n: Note) =>
   [n.title, ...n.aliases, ...n.tags, n.body]
     .join('\n')
@@ -145,12 +148,6 @@ const organized = z.object({
   candidate: z.string(),
   reason: z.string(),
 })
-const wiki = z.object({
-  relationship: z.enum(['duplicate', 'complementary', 'conflicting', 'ambiguous', 'unrelated']),
-  certain: z.boolean(),
-  addition: z.string(),
-  quotes: z.string().array(),
-})
 const question = z.object({
   question: z.string(),
   answer: z.string(),
@@ -221,7 +218,13 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
 }
 export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
   if (!allowed(s, n) || !enabled(s, 'organize')) throw Error('Restricted')
-  const candidates = passages(hits.filter((x) => x.id !== n.id && allowed(s, note(s, x.id))))
+  const maintain = wikiEnabled(s, n)
+  const found = hits.filter((h) => h.id !== n.id && allowed(s, note(s, h.id)))
+  const ranked = maintain ? wikiHits(s, n, found) : found
+  const candidates = passages(ranked).map((h) => {
+    const target = note(s, h.id)!
+    return maintain && isWiki(target) ? { ...h, wikiTitle: target.title } : h
+  })
   const out = await run(
     'organize',
     {
@@ -253,7 +256,7 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
       data: {
         ...n,
         title: out.title,
-        folder: out.folder,
+        folder: isWiki(n) || inCollection(out.folder, 'Wiki') ? n.folder : out.folder,
         type: out.type,
         tags: out.tags,
         body,
@@ -268,10 +271,15 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   )
   const m = note(next, n.id)!
   if (!allowed(next, m)) return next
+  const update = maintain && m.type !== 'Open question'
+  const exact = update ? wikiMatch(next, m.title) : []
+  const targets = new Set<string>()
+  if (exact.length === 1 && allowed(next, exact[0])) targets.add(exact[0].id)
   for (const h of candidates) {
+    if (!out.related.includes(h.id) && h.id !== out.candidate) continue
     const target = note(next, h.id)!
-    if (h.id === out.candidate && enabled(s, 'wiki')) work.push(job(next, 'wiki', [target, m]))
-    else if (out.related.includes(h.id) || h.id === out.candidate)
+    if (update && isWiki(target) && !(exact.length > 1 && exact.includes(target))) targets.add(h.id)
+    else
       next.suggestions.push({
         a: target.id,
         av: target.v,
@@ -282,54 +290,15 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
         reason: out.reason,
       })
   }
+  if (update) {
+    for (const id of targets) {
+      if (!next.dismissed.includes([id, m.id].sort().join()))
+        work.push(job(next, 'wiki', [note(next, id)!, m]))
+    }
+    if (!targets.size && !exact.length && m.type === 'Knowledge') work.push(job(next, 'wiki', [m]))
+  }
   automatic(next, m, work, false)
   return next
-}
-export async function consolidate(s: State, a: Note, b: Note, run: Run) {
-  if (!allowed(s, a) || !allowed(s, b) || !enabled(s, 'wiki')) throw Error('Restricted')
-  const out = await run('wiki', { article: a.body, source: b.body }, wiki)
-  if (out.relationship === 'unrelated') return s
-  if (
-    out.quotes.length !== 2 ||
-    ![a, b].every((n, i) => out.quotes[i].trim() && n.body.includes(out.quotes[i]))
-  )
-    throw Error('Missing evidence')
-  if (
-    out.certain &&
-    out.relationship === 'complementary' &&
-    out.addition.trim() &&
-    b.type !== 'Open question'
-  ) {
-    return change(
-      s,
-      {
-        op: 'relate',
-        action: 'merge',
-        id: a.id,
-        v: a.v,
-        target: b.id,
-        tv: b.v,
-        proposal: out.addition + '\n\nSource: [[' + b.title + ']]',
-      },
-      uid(),
-      'AI',
-    )
-  }
-  return {
-    ...s,
-    suggestions: [
-      ...s.suggestions,
-      {
-        a: a.id,
-        b: b.id,
-        av: a.v,
-        bv: b.v,
-        reason: out.relationship,
-        quotes: out.quotes,
-        proposal: out.addition || b.body,
-      },
-    ],
-  }
 }
 type IndexCursor = { model: string; next: number }
 export async function indexNote(
@@ -427,6 +396,19 @@ export async function processAI(
     work: Work[] = [],
     n = notes[0]
   if (!p.cursor && !p.digest) await checkpoint?.('Checked note permissions')
+  if (p.f === 'wiki') {
+    const source = notes[1] ?? n
+    if (!wikiEnabled(s, source) || (notes[1] && !isWiki(n))) return
+    const next = notes[1]
+      ? await consolidate(s, n, source, run)
+      : await createArticle(s, source, run, work)
+    if (next === s && !work.length) return
+    const article = notes[1] ? note(next, n.id)! : next.notes[0]
+    if (next !== s && (!notes[1] || article.v !== n.v)) automatic(next, article, work, false)
+    await checkpoint?.('Prepared Wiki changes')
+    if (!(await store.commit(rev, next, work))) throw Error('Version changed')
+    return
+  }
   if (p.f === 'classify') {
     const { type } = await run('classify', typeEvidence(n), classification)
     if (type === n.type) return
@@ -493,17 +475,13 @@ export async function processAI(
   const next =
     p.f === 'cards'
       ? await generate(s, notes, p.advanced, run)
-      : p.f === 'wiki'
-        ? await consolidate(s, n, notes[1], run)
-        : await organize(
-            s,
-            evidence,
-            await search(store, s, run, evidence.body.slice(0, 500), true),
-            work,
-            run,
-          )
-  if (p.f === 'wiki' && next !== s && note(next, n.id)?.v !== n.v)
-    automatic(next, note(next, n.id)!, work, false)
+      : await organize(
+          s,
+          evidence,
+          await search(store, s, run, evidence.body.slice(0, 500), true),
+          work,
+          run,
+        )
   if (p.f === 'organize' && p.notifyCapture)
     work.push(...completion(next, note(next, n.id)!, 'organized', work))
   await checkpoint?.('Prepared note changes')
