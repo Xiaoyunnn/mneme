@@ -39,7 +39,16 @@ Open any Wiki collection in Library and choose **Wiki index** for an alphabetica
 
 ## Permanent deletion
 
-Deleting a note or collection requires confirmation and cannot be undone. Collection deletion includes subcollections and their notes, including archived notes and earlier Trash entries in those collections. Mneme removes affected review cards, review history and links. Incoming wiki links become plain text. Files still used by other notes are retained. Unused files are queued for cleanup after sync. Previously exported backups remain unchanged.
+Deleting a note or collection requires confirmation and cannot be undone. Collection deletion includes subcollections and their notes, including archived notes and earlier Trash entries in those collections. Mneme removes affected review cards, review history and links. Inline links to deleted notes keep their visible text. Standalone source references to deleted notes are removed. Files still used by other notes are retained. Unused files are queued for cleanup after sync. Previously exported backups remain unchanged.
+
+## Clean up broken links
+
+Go to **Settings → Library maintenance → Clean up broken links** after syncing. The preview lists proposed changes by note and line. Select the edits you want and choose **Apply selected**. Mneme checks the note versions and link targets again before applying the changes. You can restore the previous text from **Version history**. The scan runs locally on active notes and makes no AI requests.
+
+- Deleting a note or collection removes references to those targets on standalone `来源：`, `Source:` and `Sources:` lines. Other sources on the line stay intact. A broken inline wikilink keeps its label.
+- **Organize with AI** runs the same cleanup for unresolved wikilinks. The cleanup adds no model calls.
+- A plain path such as `travel/sources/example` can refer to a file that was never imported. If Mneme cannot confirm a deletion, it leaves the path unchecked in the preview. Review these paths individually.
+- Ambiguous matches, external URLs, embedded files and code are preserved. The scan does not visit websites.
 
 ## Telegram commands
 

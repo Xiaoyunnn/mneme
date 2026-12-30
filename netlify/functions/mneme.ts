@@ -25,6 +25,7 @@ import {
   production,
   enqueue,
   queueClassification,
+  serverAIRestriction,
 } from '../../server/db'
 import { afterWebSave, eligibleExtraction, type Extraction } from '../../server/ingest'
 import { drain } from '../../server/jobs'
@@ -51,7 +52,7 @@ export default async function handler(req: Request) {
     if (Buffer.byteLength(raw) > 4300000) return json({ error: 'Request too large' }, 413)
     const { action, data } = JSON.parse(raw)
     if (action === 'sync') {
-      if (!data) return json({ state: s, zone })
+      if (!data) return json({ state: s, zone, aiRestriction: serverAIRestriction() })
       const { action: a, key } = envelope.parse(data)
       try {
         let queued = false
@@ -67,7 +68,7 @@ export default async function handler(req: Request) {
           return next
         })
         if (queued) await wake()
-        return json({ state, zone, queued })
+        return json({ state, zone, queued, aiRestriction: serverAIRestriction() })
       } catch (e) {
         if (/Conflict|advanced|source|policy/.test((e as Error).message))
           return json({ error: 'Conflict' }, 409)
@@ -244,7 +245,7 @@ export default async function handler(req: Request) {
         jobs,
         limits,
         routes,
-        server: env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY,
+        server: !serverAIRestriction(),
         telegram: env.TELEGRAM_ENABLED === 'true',
         mirror: env.MIRROR_ENABLED === 'true',
         count: s.notes.filter(active).length,

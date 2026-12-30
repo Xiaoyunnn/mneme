@@ -81,8 +81,13 @@ export const tasks = [
   'ocr',
 ] as const
 export type Feature = (typeof tasks)[number]
+export function serverAIRestriction(): string | null {
+  if (env.AI_ENABLED !== 'true') return 'AI is disabled on the server.'
+  if (!env.OPENAI_API_KEY) return 'The server is missing its OpenAI API key.'
+  return null
+}
 export const enabled = (s: State, f: Feature) =>
-  env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY && s.prefs.ai && !!s.prefs[f]
+  !serverAIRestriction() && s.prefs.ai && !!s.prefs[f]
 export function job(
   s: State,
   f: Feature,

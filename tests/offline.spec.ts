@@ -307,3 +307,56 @@ test.describe('Historical note classification', () => {
     })
   })
 })
+
+test.describe('Reader organization', () => {
+  test.use({ serviceWorkers: 'block' })
+  test('the menu explains each restriction and only queues eligible notes', async ({ page: p }: { page: Page }) => {
+    await signedIn(p, uid())
+    const s = seed()
+    const [n, source] = s.notes
+    const url = 'http://127.0.0.1:5175/library/' + n.id
+    let aiRestriction: string | null = null
+    const requests: unknown[] = []
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'sync') return route.fulfill({ json: { state: s, zone: 'Asia/Singapore', aiRestriction } })
+      expect(action).toBe('generate')
+      requests.push(data)
+      return route.fulfill({ json: true })
+    })
+    const button = p.getByRole('button', { name: 'Organize with AI' })
+    async function open(reason?: RegExp) {
+      await p.goto(url)
+      await p.getByLabel('More', { exact: true }).click()
+      if (reason) {
+        await expect(button).toBeDisabled()
+        await expect(button).toHaveAccessibleDescription(reason)
+      }
+    }
+    await open(/Enable AI/)
+    s.prefs.ai = true
+    await open(/Organize new captures/)
+    s.prefs.organize = true
+    n.allow = false
+    await open(/Allow AI and resurfacing/)
+    n.allow = true
+    n.tags.push('private')
+    await open(/private tag/)
+    n.tags.pop()
+    s.prefs.blocked = [n.folder]
+    await open(/collection is excluded/)
+    s.prefs.blocked = []
+    n.captures.push(source.id)
+    source.allow = false
+    await open(/source note is private/)
+    source.allow = true
+    aiRestriction = 'AI is disabled on the server.'
+    await open(/disabled on the server/)
+    aiRestriction = null
+    await open()
+    expect(requests).toHaveLength(0)
+    await expect(button).toBeEnabled()
+    await button.click()
+    await expect.poll(() => requests).toEqual([{ feature: 'organize', ids: [n.id], advanced: false }])
+  })
+})

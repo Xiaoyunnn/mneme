@@ -27,6 +27,9 @@ export let owner = '',
   name = '',
   zone = 'Asia/Singapore',
   trusted = false
+export let aiRestriction: string | null = demo
+  ? 'AI requests are unavailable in the local demo.'
+  : 'Sync your library to check AI availability.'
 export let state = empty(),
   status = 'Loading…',
   ready = false,
@@ -80,6 +83,7 @@ function cached() {
   }
   for (const { action } of queue) {
     if ('id' in action) ids.add(action.id)
+    if (action.op === 'cleanup') for (const n of action.notes) ids.add(n.id)
   }
   for (const n of [...state.notes].sort((a: Note, b: Note) => b.at - a.at).slice(0, 15)) ids.add(n.id)
   const notes = state.notes.filter((n: Note) => n.pin || ids.has(n.id))
@@ -177,7 +181,7 @@ export async function sync() {
     do {
       refresh = false
       const item = queue[0]
-      let response: { state: State; zone: string; queued?: boolean }
+      let response: { state: State; zone: string; queued?: boolean; aiRestriction?: string | null }
       try {
         response = await api('sync', item ?? null)
       } catch (e) {
@@ -195,6 +199,7 @@ export async function sync() {
         throw e
       }
       zone = response.zone
+      aiRestriction = response.aiRestriction ?? null
       if (item?.action.op === 'save' && item.action.source === 'Web' && !item.action.v)
         processing = response.queued ? { id: item.action.id, phase: 'pending' } : undefined
       if (item) queue.shift()
@@ -210,6 +215,7 @@ export async function sync() {
     } while (queue.length || refresh || !ready)
     status = conflicts.length ? 'Conflict · ' + conflicts.length : 'All changes synced'
     notify()
+    return !conflicts.length
   } catch (e) {
     status = (navigator.onLine ? 'Sync paused' : 'Offline') + ' · ' + queue.length + ' pending'
     notify(navigator.onLine ? (e as Error).message : 'Offline · showing saved data')

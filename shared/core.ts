@@ -1,3 +1,5 @@
+import { applyLinkEdits, cleanLinks, linkEdits, linkIndex, normalize, type LinkEdit } from './links'
+export { normalize } from './links'
 import { z } from 'zod'
 import { createEmptyCard, fsrs } from 'ts-fsrs'
 
@@ -16,7 +18,6 @@ export const weights = [2, 5, 5, 5, 3]
 export const uid = (): string => crypto.randomUUID()
 export const day = (now: number = Date.now(), timeZone: string = 'Asia/Singapore') =>
   new Date(now).toLocaleDateString('sv-SE', { timeZone })
-export const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 const str = z.string(),
   id = z.uuid(),
   num = z.number().int(),
@@ -232,6 +233,20 @@ export const operation = z.discriminatedUnion('op', [
   z.object({ op: z.literal('status'), id, v: num, status: noteSchema.shape.status }),
   z.object({ op: z.literal('delete'), id, v: num }),
   z.object({
+    op: z.literal('cleanup'),
+    notes: z
+      .array(
+        z.object({
+          id,
+          v: num,
+          edits: z
+            .array(z.object({ line: num.nonnegative(), before: str, after: str, review: flag }))
+            .min(1),
+        }),
+      )
+      .min(1),
+  }),
+  z.object({
     op: z.literal('collection'),
     from: str.min(1).max(300).nullable(),
     to: str.trim().min(1).max(300).nullable(),
@@ -272,27 +287,34 @@ export function collectionDeletion(s: State, from: string) {
 }
 const excluded = (blocked: string[], folder: string) =>
   blocked.some((f: string) => inCollection(folder, f))
-const shareable = (s: State, n: Note) =>
-  n.allow &&
-  !excluded(s.prefs.blocked, n.folder) &&
-  !/#private\b/i.test(n.body) &&
-  !n.tags.some((t: string) => t.toLowerCase() === 'private')
-export const allowed = (s: State, n?: Note): n is Note =>
-  !!n &&
-  active(n) &&
-  shareable(s, n) &&
-  n.captures.every((id: string) => {
-    if (n.id === id) return true
+function sharingRestriction(s: State, n: Note) {
+  if (/#private\b/i.test(n.body)) return 'This note contains #private.'
+  if (n.tags.some((t: string) => t.toLowerCase() === 'private')) return 'This note has the private tag.'
+  if (excluded(s.prefs.blocked, n.folder)) return 'This collection is excluded from AI in Settings.'
+  if (!n.allow) return '“Allow AI and resurfacing” is off in Edit note.'
+}
+
+// Use the same eligibility check for server operations and the note menu.
+export function noteRestriction(s: State, n: Note): string | undefined {
+  if (!active(n)) return 'Restore this note before organizing it.'
+  const reason = sharingRestriction(s, n)
+  if (reason) return reason
+  for (const id of n.captures) {
+    if (n.id === id) continue
     const source = note(s, id)
-    if (!source)
-      return s.captures.some(
-        (x: Capture) => x.id === id && x.source === 'Obsidian' && !/#private\b/i.test(x.raw),
-      )
-    return (
-      shareable(s, source) &&
-      (active(source) || (source.merged === n.id && source.status === 'archived'))
-    )
-  })
+    if (!source) {
+      const original = s.captures.find((x: Capture) => x.id === id && x.source === 'Obsidian')
+      if (!original) return 'A source is unavailable. Sync your library and try again.'
+      if (/#private\b/i.test(original.raw)) return 'An original Obsidian capture contains #private.'
+      continue
+    }
+    if (sharingRestriction(s, source)) return 'A source note is private or excluded from AI.'
+    if (!active(source) && !(source.merged === n.id && source.status === 'archived'))
+      return 'A source note is archived or unavailable.'
+  }
+}
+
+export const allowed = (s: State, n?: Note): n is Note => !!n && !noteRestriction(s, n)
 export function classificationCandidates(s: State, includeOtherTypes: boolean) {
   return s.notes.filter(
     (n: Note) => (includeOtherTypes || n.type === 'Knowledge') && allowed(s, n) && hasNoteContent(n),
@@ -426,19 +448,11 @@ function revise(n: Note, data: Draft, author: string, now: number, refs: string[
 // aliases, without carrying a link over to a future note with the same name.
 function removeNotes(s: State, ids: Set<string>, author: string, now: number) {
   if (!ids.size) return
+  const lookup = linkIndex(s)
   const remaining = s.notes.filter((n: Note) => !ids.has(n.id))
   const retained = new Set<string>()
   for (const n of remaining) {
-    const body = n.body.replace(
-      /(```[\s\S]*?```|`[^`\n]*`)|(?<!!)\[\[([^\]]+)\]\]/g,
-      (original: string, code: string | undefined, name: string) => {
-        if (code) return original
-        const target = resolve(s, name)
-        if (!target || !ids.has(target.id)) return original
-        const [title, alias] = name.split('|')
-        return alias || title
-      },
-    )
+    const body = cleanLinks(n.body, lookup, ids)
     const captures = n.captures.filter((id: string) => !ids.has(id))
     if (body !== n.body || captures.length !== n.captures.length) {
       const allow = n.allow && (captures.length === n.captures.length || allowed(s, n))
@@ -646,6 +660,30 @@ export function apply(
       n.status = a.status
       if (a.status === 'active') delete n.merged
       break
+    case 'cleanup': {
+      const lookup = linkIndex(s)
+      for (const entry of a.notes) {
+        const target = note(s, entry.id)
+        check(target && active(target) && target.v === entry.v)
+        const current = new Map(
+          linkEdits(target.body, lookup, undefined, true).map((e: LinkEdit) => [e.line, e]),
+        )
+        for (const edit of entry.edits) {
+          const match = current.get(edit.line)
+          check(
+            match &&
+              match.before === edit.before &&
+              match.after === edit.after &&
+              match.review === edit.review,
+            'Conflict – links changed. Preview the cleanup again.',
+          )
+          current.delete(edit.line)
+        }
+        const body = applyLinkEdits(target.body, entry.edits)
+        revise(target, { ...target, body }, author + ' · link cleanup', now)
+      }
+      break
+    }
     case 'delete':
       check(n && n.v === a.v)
       removeNotes(s, new Set([n.id]), author, now)
@@ -756,10 +794,11 @@ export function apply(
       break
     }
   }
-  if (['prefs', 'save', 'relate', 'status', 'delete', 'collection'].includes(a.op)) {
+  if (['prefs', 'save', 'relate', 'status', 'delete', 'collection', 'cleanup'].includes(a.op)) {
+    const lookup = linkIndex(s)
     for (const m of s.notes)
       for (const match of m.body.matchAll(/\[\[([^\]]+)]]/g)) {
-        const t = resolve(s, match[1])
+        const t = lookup(match[1])
         if (t && m !== t && !m.links.includes(t.id)) m.links.push(t.id)
       }
     for (const card of s.cards)

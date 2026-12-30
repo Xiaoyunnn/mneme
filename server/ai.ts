@@ -1,3 +1,4 @@
+import { cleanLinks, linkIndex } from '../shared/links'
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
 import {
@@ -219,6 +220,9 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
 }
 export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
   if (!allowed(s, n) || !enabled(s, 'organize')) throw Error('Restricted')
+  const lookup = linkIndex(s)
+  const evidence = cleanLinks(n.body, lookup)
+  if (!evidence.trim()) throw Error('Missing evidence')
   const maintain = wikiEnabled(s, n)
   const found = hits.filter((h: Hit) => h.id !== n.id && allowed(s, note(s, h.id)))
   const ranked = maintain ? wikiHits(s, n, found) : found
@@ -230,7 +234,7 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
     'organize',
     {
       title: n.title,
-      body: n.body,
+      body: evidence,
       candidates,
       labels: s.notes
         .filter((x: Note) => allowed(s, x))
@@ -242,14 +246,16 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   if (
     !out.markdown.trim() ||
     !out.title.trim() ||
-    [...n.body.matchAll(/\d+(?:[.,]\d+)*|```[\s\S]*?```/g)].some(
+    [...evidence.matchAll(/\d+(?:[.,]\d+)*|```[\s\S]*?```/g)].some(
       (m: RegExpExecArray) => !out.markdown.includes(m[0]),
     )
   )
     throw Error('Source preservation failed')
-  const body = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
+  const organizedBody = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
     .filter(Boolean)
     .join('\n\n')
+  const body = cleanLinks(organizedBody, lookup)
+  if (!body.trim()) throw Error('Missing evidence')
   const next = change(
     s,
     {

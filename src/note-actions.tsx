@@ -1,7 +1,8 @@
+import { useId, useSyncExternalStore } from 'react'
 import { AsyncButton } from './async-button'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { allowed, type Note } from '../shared/core'
-import { state as s, send, api, sync, notify } from './store'
+import { noteRestriction, type Note } from '../shared/core'
+import { state as s, send, api, sync, notify, subscribe, aiRestriction } from './store'
 import { Modal, title, url } from './ui'
 
 // Carry the active collection between Library views without copying transient
@@ -11,6 +12,32 @@ export function useCollectionPath() {
   const folder = params.get('folder')
   return (path: string) =>
     folder ? path + (path.includes('?') ? '&' : '?') + 'folder=' + encodeURIComponent(folder) : path
+}
+
+function organizeReason(n: Note) {
+  if (!navigator.onLine) return 'Reconnect to organize this note.'
+  const restriction = noteRestriction(s, n)
+  if (restriction) return restriction
+  if (!s.prefs.ai) return 'Turn on “Enable AI” in Settings → Privacy & AI.'
+  if (!s.prefs.organize) return 'Turn on “Organize new captures” in Settings → Privacy & AI.'
+  return aiRestriction
+}
+
+function OrganizeAction({ note }: { note: Note }) {
+  const description = useId()
+  const reason = useSyncExternalStore(subscribe, () => organizeReason(note))
+  return (
+    <>
+      <AsyncButton
+        disabled={!!reason}
+        aria-describedby={reason ? description : undefined}
+        onAction={() => requestAI('organize', [note.id])}
+      >
+        Organize with AI
+      </AsyncButton>
+      {reason && <small id={description}>{reason}</small>}
+    </>
+  )
 }
 
 export function NoteActions({ note: n, label }: { note: Note; label: string }) {
@@ -28,6 +55,7 @@ export function NoteActions({ note: n, label }: { note: Note; label: string }) {
       <Link to={withCollection(url(n) + '?edit')} state={{ fromApp: true }}>
         Edit note
       </Link>
+      <OrganizeAction note={n} />
       <Link to={withCollection(url(n) + '?history')}>Version history</Link>
       <Link to={withCollection(url(n) + '?source')}>Original captures</Link>
       <Link to={withCollection(url(n) + '?cards')}>Review cards</Link>
@@ -55,9 +83,6 @@ export function NoteActions({ note: n, label }: { note: Note; label: string }) {
       >
         Delete permanently
       </button>
-      {s.prefs.ai && allowed(s, n) && (
-        <AsyncButton onAction={() => requestAI('organize', [id])}>Organize with AI</AsyncButton>
-      )}
     </Modal>
   )
 }

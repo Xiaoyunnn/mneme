@@ -1,3 +1,4 @@
+import { LinkCleanup } from './link-cleanup'
 import { UsagePanel } from './usage'
 import { Portable } from './portable'
 import { AsyncButton } from './async-button'
@@ -160,6 +161,9 @@ export default function Settings() {
         </label>
       ))}
       <UsagePanel />
+      <h2>Library maintenance</h2>
+      <p>Preview broken internal links and source references. This scan runs locally without AI.</p>
+      <LinkCleanup />
       <Portable />
       <AsyncButton className="danger" onAction={logout}>
         Sign out
