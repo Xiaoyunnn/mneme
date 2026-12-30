@@ -488,7 +488,8 @@ test('Source ingestion is opt-in and persists each preference independently', as
     'Analyse images with AI',
     'Read scanned PDF pages with AI',
     'Notify me when Telegram captures finish processing',
-    'Also organize manually written notes',
+    'Organize manual notes',
+    'Classify historical notes',
   ]
   const field = (name: string) => p.getByRole('checkbox', { name, exact: true })
   for (const label of labels) await expect(field(label)).not.toBeChecked()

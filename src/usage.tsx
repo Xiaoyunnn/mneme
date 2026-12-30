@@ -166,7 +166,7 @@ function HistoricalClassification({ data, load }: { data: Usage; load: () => Pro
       ) : (
         <p className="text-muted">
           {data.server
-            ? 'Enable AI and allow historical note classification under Privacy & AI.'
+            ? 'Under Privacy & AI, turn on “Enable AI” and “Classify historical notes”.'
             : 'Server AI is off.'}
         </p>
       )}

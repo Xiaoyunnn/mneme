@@ -111,7 +111,7 @@ Expect HTML for the first two, JSON 401 for the third, then 403, 403 and 404. A 
 
 ## Classify historical notes
 
-In **Settings → Privacy & AI**, turn on **Enable AI** and **Allow AI to classify historical notes**. Wait for settings to sync, then choose **AI usage → Historical notes → Classify historical notes**. By default the selection covers active Knowledge notes with titles and text, including Obsidian imports. Select **Also reclassify other note types** to include existing labels. Private notes, excluded collections and notes with AI disabled are skipped.
+In **Settings → Privacy & AI**, turn on **Enable AI** and **Classify historical notes**. Wait for settings to sync, then choose **AI usage → Historical notes → Classify historical notes**. By default the selection covers active Knowledge notes with titles and text, including Obsidian imports. Select **Also reclassify other note types** to include existing labels. Private notes, excluded collections and notes with AI disabled are skipped.
 
 Review the count and model before confirming. Each eligible note can use a metered request plus retries on the light model. The classifier reads the title and body, using the beginning and end for long notes. It skips attachments and leading YAML metadata. Changed types appear in version history. The note text, tags, collection, links and original captures stay unchanged. The local demo previews the selection without calling OpenAI.
 

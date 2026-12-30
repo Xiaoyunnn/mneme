@@ -32,9 +32,9 @@ const sourceOptions = [
 const aiOptions = [
   ['ai', 'Enable AI'],
   ['organize', 'Organize new captures'],
-  ['organizeManual', 'Also organize manually written notes'],
+  ['organizeManual', 'Organize manual notes'],
   ['wiki', 'Automatic Wiki updates'],
-  ['classify', 'Allow AI to classify historical notes'],
+  ['classify', 'Classify historical notes'],
   ['index', 'Semantic indexing'],
   ['ask', 'Ask'],
   ['cards', 'Generate cards'],
