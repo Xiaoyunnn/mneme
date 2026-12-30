@@ -1220,6 +1220,114 @@ summary {
 .cardbar a.primary {
   color: white;
 }
+.suggestions {
+  container-type: inline-size;
+  margin-top: 24px;
+  border-top: 1px solid var(--border);
+  padding-top: 22px;
+  touch-action: pan-y pinch-zoom;
+}
+.suggestions > header {
+  margin-bottom: 14px;
+}
+.suggestions h2 {
+  margin: 0;
+}
+.suggestion-pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.suggestion-pager button {
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.suggestion-card {
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 22px;
+}
+.suggestion-card .marker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+}
+.suggestion-card h3 {
+  margin: 6px 0 4px;
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--primary);
+}
+.suggestion-card h3 a {
+  margin-inline: calc(-1 * var(--hover-padding));
+  box-decoration-break: clone;
+}
+.suggestion-card h3 svg {
+  display: inline;
+  vertical-align: text-bottom;
+}
+.suggestion-card > p {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.suggestion-card blockquote {
+  white-space: pre-wrap;
+  margin-top: 16px;
+  max-height: 11rem;
+  overflow: auto;
+  border-left: 3px solid var(--accent);
+  padding-left: 14px;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.suggestion-card summary {
+  display: list-item;
+  margin-block: 10px 0;
+  padding-block: 10px;
+  font: bold 0.875rem/1.5 DMSans, sans-serif;
+  letter-spacing: normal;
+  color: var(--primary);
+}
+.suggestion-card details blockquote {
+  margin-top: 4px;
+}
+.suggestion-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr 1fr;
+  gap: 8px;
+  margin-top: 18px;
+}
+.suggestion-actions button {
+  width: 100%;
+  padding: 6px;
+  font-size: 0.9rem;
+  line-height: 1.25;
+}
+.suggestion-actions .dismiss {
+  background: light-dark(#e6e8ea, #414a50);
+  color: light-dark(#384248, #f3f5f6);
+}
+.suggestion-actions .dismiss:hover {
+  background: light-dark(#d8dcdf, #515d64);
+}
+@container (max-width: 480px) {
+  .suggestions h2 {
+    font-size: 1.1875rem;
+  }
+  .suggestion-card {
+    padding: 16px;
+  }
+  .suggestion-actions {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
 .page,
 .review {
   margin: auto;

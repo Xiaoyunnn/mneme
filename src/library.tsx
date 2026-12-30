@@ -34,6 +34,7 @@ import {
 import { state as s, owner, send, api, notify, download, upload, zone } from './store'
 import { NoteActions, requestAI, useCollectionPath } from './note-actions'
 import { Checkbox, CommaListField, FileField, Select } from './components/ui/fields'
+import { Suggestions } from './suggestions'
 import { CollectionButton, CollectionField } from './collections'
 import {
   Modal,
@@ -630,52 +631,6 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
     </section>
   )
 })
-
-function Suggestions({ n, state }: { n: Note; state: State }) {
-  const withCollection = useCollectionPath()
-  const body = normalize(n.body)
-  const dismissed = new Set(state.dismissed)
-  const suggestions = new Map<string, State['suggestions'][number]>()
-  for (const suggestion of state.suggestions) {
-    const { a, b } = suggestion
-    const other = a === n.id ? b : b === n.id ? a : undefined
-    if (other && !suggestions.has(other)) suggestions.set(other, suggestion)
-  }
-  return state.notes.map((m: Note) => {
-    if (m === n || !active(m)) return null
-    const p = suggestions.get(m.id)
-    if (!p && (!n.body || normalize(m.body) !== body)) return null
-    if (dismissed.has([m.id, n.id].sort().join())) return null
-    return (
-      <section key={m.id}>
-        <h2>{p?.reason || 'Exact match'}</h2>
-        <Link to={withCollection(url(m))}>{title(m)}</Link>
-        <pre>{p?.quotes.join('\n') || m.body}</pre>
-        <pre>+ {p?.a === n.id ? p.proposal : m.body}</pre>
-        {(['merge', 'link', 'separate', 'dismiss'] as const).map(
-          (action: 'merge' | 'link' | 'dismiss' | 'separate') => (
-            <button
-              key={action}
-              onClick={() =>
-                send({
-                  op: 'relate',
-                  id: n.id,
-                  v: n.v,
-                  target: m.id,
-                  tv: m.v,
-                  action,
-                  proposal: p?.a === n.id ? p.proposal : undefined,
-                })
-              }
-            >
-              {action === 'separate' ? 'Keep separate' : action}
-            </button>
-          ),
-        )}
-      </section>
-    )
-  })
-}
 
 let scroll = 0,
   query = '',

@@ -15,6 +15,8 @@ npm run demo -- --host 127.0.0.1
 
 Visit http://127.0.0.1:5173. Demo mode runs only on loopback with the explicit Vite demo mode. It uses IndexedDB, a synthetic owner and bilingual notes from `shared/seed.ts`. Clear that origin's site data to start again. Avoid storing personal information in the demo. It has no connected account, delivery, live usage ledger or model. The production build excludes its seed module.
 
+In a fresh demo, open [Why volume totals can disagree](http://127.0.0.1:5173/library/06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18) and scroll below **Create a card**. Use the arrows or swipe through three sample connections. Choose **Compare with this note** to see the matching passage. Only the action buttons change the notes or dismiss a suggestion.
+
 Try adding a thought on Today. In Library, search for 成交量, daily bar or include_off_market_trades. Open the Telegram source to compare the raw observation. Use Create a card, optionally add another source and narrow each quote to the exact supporting passage. Start review from Today. Reveal the answer, then choose your rating. Skip moves on without changing the card. Use the profile for Settings on mobile.
 
 ## Capture a source

@@ -1,5 +1,5 @@
 import { empty, draft, dispatch, uid, type Kind } from './core'
-export function seed(now: number = Date.now()) {
+export function seed(now: number = Date.now(), volumeId = uid()) {
   let s = empty()
   const list = [
     [
@@ -63,7 +63,7 @@ For the same ES contract and trading day, I added up each intraday series separa
     ['Walking routes', 'Personal', 'The reservoir loop at sunrise.', 19],
     ['A reading journal', 'Ideas', 'Try one question per chapter.', 20],
   ] as const
-  const ids = list.map(() => uid())
+  const ids = list.map((_, i) => i === 0 ? volumeId : uid())
   for (let i = list.length - 1; i >= 0; i--) {
     const [title, folder, body, days] = list[i]
     s = dispatch(
@@ -109,6 +109,40 @@ For the same ES contract and trading day, I added up each intraday series separa
     'How would you check intraday consistency?',
     'Compare the sum for each interval with time & sales.',
     'Transfer',
+  )
+  return s
+}
+
+export function demoSeed() {
+  // A stable address lets people open the example directly in a fresh demo.
+  const s = seed(Date.now(), '06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18')
+  const volume = s.notes[0]
+  const suggest = (index: number, quote: string, reason: string) => {
+    const other = s.notes[index]
+    s.suggestions.push({
+      a: volume.id,
+      av: volume.v,
+      b: other.id,
+      bv: other.v,
+      quotes: [quote, other.body],
+      reason,
+      proposal: other.body,
+    })
+  }
+  suggest(
+    2,
+    'What does the daily bar include that the intraday series might miss?',
+    'Repeated trades are one possible cause of inflated volume. This note describes a way to check for them.',
+  )
+  suggest(
+    6,
+    'For the same ES contract and trading day, I added up each intraday series separately.',
+    'Both notes depend on matching trades to the right session date.',
+  )
+  suggest(
+    8,
+    'For the same ES contract and trading day, I added up each intraday series separately.',
+    'The expiry calendar can help check which contract each data source covers.',
   )
   return s
 }

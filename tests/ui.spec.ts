@@ -213,6 +213,21 @@ test('Markdown spacing and long code stay within the note reader', async ({ page
     expect(await body.locator('pre').evaluate((el: HTMLElement | SVGElement) => el.scrollWidth > el.clientWidth)).toBe(true)
   }
 })
+test('Demo suggestions compare three passages and remember dismissals', async ({ page: p }: PageFixture) => {
+  await p.goto('/library/06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18')
+  const panel = p.getByRole('region', { name: 'Suggested connections' })
+  await expect(panel).toContainText('1 of 3')
+  await expect(panel.getByRole('link')).toHaveText('ClickHouse: deduplicating market data')
+  await panel.getByText('Compare with this note').click()
+  await expect(panel.locator('details blockquote')).toContainText('What does the daily bar include')
+  await panel.getByRole('button', { name: 'Next suggestion' }).click()
+  await expect(panel.getByRole('link')).toHaveText('My first backtest checklist')
+  await expect(panel.locator('details blockquote')).toBeHidden()
+  await panel.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(panel.getByRole('link')).toHaveText('Futures expiry')
+  await p.reload()
+  await expect(panel).toContainText('1 of 2')
+})
 test('Related notes shows regular links and disappears for unlinked notes', async ({ page: p }: PageFixture) => {
   await p.getByText('View all').click()
   await p.locator('.list').getByText('Why volume totals can disagree').click()

@@ -346,6 +346,92 @@ test.describe('Historical note classification', () => {
 
 test.describe('Reader organization', () => {
   test.use({ serviceWorkers: 'block' })
+  test('suggestions browse one note at a time and actions apply only to the visible pair', async ({
+    page: p,
+  }: { page: Page }) => {
+    await signedIn(p, uid())
+    let s = seed()
+    const [n, first, second, exact, last] = s.notes
+    exact.body = n.body
+    const proposal = 'Compare the volume totals with the original trading report.'
+    s.suggestions = [first, second, last].map((m: Note) => {
+      const [a, b] = m === second ? [m, n] : [n, m]
+      return {
+        a: a.id,
+        av: a.v,
+        b: b.id,
+        bv: b.v,
+        quotes: [a.body, b.body],
+        reason: 'Similar passage · compare for overlap or disagreement',
+        proposal,
+      }
+    })
+    const actions: string[] = []
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      expect(action).toBe('sync')
+      if (data) {
+        actions.push(data.action.action)
+        s = apply(s, data)
+      }
+      return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+    })
+    await p.goto('http://127.0.0.1:5175/library/' + n.id + '?folder=Trading')
+    const panel = p.getByRole('region', { name: 'Suggested connections' })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    const link = panel.getByRole('link')
+    await expect(link).toHaveText(first.title)
+    await expect(link).toHaveAttribute('href', '/library/' + first.id + '?folder=Trading')
+    await expect(panel).toContainText('1 of 4')
+    for (const text of ['Merge', 'Link', 'Keep Separate'])
+      await expect(button(text)).toHaveCSS('background-color', 'rgb(19, 88, 82)')
+    await expect(button('Dismiss')).toHaveCSS('background-color', 'rgb(230, 232, 234)')
+    for (const width of [1440, 980, 390, 320]) {
+      await p.setViewportSize({ width, height: 844 })
+      await panel.scrollIntoViewIfNeeded()
+      expect(await panel.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+    await button('Next suggestion').click()
+    await expect(link).toHaveText(second.title)
+    await expect(panel.locator('blockquote').first()).toHaveText(second.body)
+    await button('Merge').click()
+    const dialog = p.getByRole('dialog')
+    await expect(dialog.locator('pre')).toHaveText(second.body)
+    await dialog.getByText('Cancel').click()
+    await button('Next suggestion').press('ArrowLeft')
+    await expect(link).toHaveText(first.title)
+    const swipe = async (x: number, y: number) => {
+      await panel.dispatchEvent('touchstart', { touches: [{ identifier: 0, clientX: 150, clientY: 200 }] })
+      await panel.dispatchEvent('touchend', { changedTouches: [{ identifier: 0, clientX: x, clientY: y }] })
+    }
+    await swipe(80, 380)
+    await expect(link).toHaveText(first.title)
+    await swipe(60, 205)
+    await expect(link).toHaveText(second.title)
+    await swipe(240, 205)
+    await expect(link).toHaveText(first.title)
+    await button('Previous suggestion').click()
+    await expect(link).toHaveText(last.title)
+    await button('Merge').click()
+    await expect(dialog.locator('pre')).toHaveText(proposal)
+    await dialog.getByText('Cancel').click()
+    expect(actions).toEqual([])
+    await button('Dismiss').click()
+    await expect(panel).toContainText('Exact match')
+    await button('Keep Separate').click()
+    await expect(link).toHaveText(second.title)
+    await button('Link').click()
+    await expect(link).toHaveText(first.title)
+    await expect(button('Next suggestion')).toHaveCount(0)
+    await button('Merge').click()
+    await dialog.getByRole('button', { name: 'Confirm merge' }).click()
+    await expect(panel).toHaveCount(0)
+    await expect.poll(() => actions).toEqual(['dismiss', 'separate', 'link', 'merge'])
+    expect(s.notes[0].links).toContain(second.id)
+    expect(s.notes[0].body).toBe(n.body + '\n\n' + proposal)
+    expect(s.notes[1].status).toBe('archived')
+  })
+
   test('the menu explains each restriction and only queues eligible notes', async ({ page: p }: { page: Page }) => {
     await signedIn(p, uid())
     const s = seed()

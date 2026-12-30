@@ -304,7 +304,7 @@ export async function init() {
       notify()
     }
     if (__DEMO__ && demo) {
-      if (!cache) state = (await import('../shared/seed')).seed()
+      if (!cache) state = (await import('../shared/seed')).demoSeed()
       ready = true
       status = 'All changes synced'
       await persist()
