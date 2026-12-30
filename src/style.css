@@ -2000,13 +2000,28 @@ button[aria-busy='true']:disabled {
 button[aria-busy='true'] > svg {
   visibility: hidden;
 }
+.loading {
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+}
+main.loading {
+  min-height: 100dvh;
+}
+.shell > main.loading {
+  min-height: calc(100dvh - var(--bar));
+}
 button[aria-busy='true']::before {
-  content: '';
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 17px;
-  height: 17px;
+  --spinner-size: 17px;
+}
+.loading::before,
+button[aria-busy='true']::before {
+  content: '';
+  width: var(--spinner-size, 28px);
+  height: var(--spinner-size, 28px);
   border: 2px solid var(--primary);
   border-right-color: transparent;
   border-radius: 50%;
@@ -2021,6 +2036,7 @@ button[aria-busy='true']::before {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .loading::before,
   button[aria-busy='true']::before {
     animation: none;
   }

@@ -31,7 +31,7 @@ export let aiRestriction: string | null = demo
   ? 'AI requests are unavailable in the local demo.'
   : 'Sync your library to check AI availability.'
 export let state = empty(),
-  status = 'Loading…',
+  status = '',
   ready = false,
   issue = '',
   queue: Envelope[] = [],

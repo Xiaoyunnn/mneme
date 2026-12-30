@@ -1,4 +1,5 @@
 import { AsyncButton } from './async-button'
+import { Loading } from './components/ui/loading'
 import { Button } from './components/ui/button'
 import { createRoot } from 'react-dom/client'
 import {
@@ -120,7 +121,7 @@ function Sidebar({ count }: { count: number }) {
       <footer>
         <AsyncButton onAction={sync}>
           <CloudCheck />
-          {status}
+          {status || 'Syncing…'}
         </AsyncButton>
         <hr />
         <Link to="/settings">
@@ -418,6 +419,7 @@ function App() {
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])
+  if (!ready && !status) return <Loading page />
   if (!ready)
     return (
       <main className="page">
@@ -458,7 +460,7 @@ function App() {
           </div>
         </>
       )}
-      {(issue || status !== 'All changes synced') && (
+      {(issue || (status && status !== 'All changes synced')) && (
         <button
           className="notice"
           role="status"
@@ -471,13 +473,7 @@ function App() {
           {issue || status} · Retry
         </button>
       )}
-      <Suspense
-        fallback={
-          <main className="page" role="status">
-            Loading…
-          </main>
-        }
-      >
+      <Suspense fallback={<Loading page />}>
         <Routes>
           <Route path="/library/:id?" element={<Library />} />
           <Route path="/settings" element={<Settings />} />

@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { Checkbox, Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
+import { Loading } from './components/ui/loading'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { state as s, api, sync, demo } from './store'
 import { type Note, day, allowed, classificationCandidates } from '../shared/core'
@@ -38,7 +39,8 @@ export interface Usage {
 }
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
-    [error, report] = useState('Loading usage…')
+    [error, report] = useState('')
+  const loading = !data && !error
   const pending = useRef(false)
   async function load() {
     if (pending.current) return
@@ -102,13 +104,14 @@ export function UsagePanel() {
     <section className="stack usage" aria-label="AI usage">
       <header>
         <h2>AI usage</h2>
-        <AsyncButton className="soft" disabled={!data && error === 'Loading usage…'} onAction={load}>
+        <AsyncButton className="soft" disabled={loading} onAction={load}>
           Refresh
         </AsyncButton>
       </header>
       {demo && (
         <p className="usage-demo">Sample data · Job actions are simulated. Refresh resets the demo.</p>
       )}
+      {loading && <Loading label="Loading AI usage" />}
       {error && <p role="status">{error}</p>}
       {data && (
         <>

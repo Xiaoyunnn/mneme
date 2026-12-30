@@ -71,7 +71,7 @@ export default function Settings() {
     <main className="page stack settings">
       <h1>Settings</h1>
       <AsyncButton className="soft" onAction={sync}>
-        {status} · Sync now
+        {status || 'Syncing…'} · Sync now
       </AsyncButton>
       {conflicts.map((x: Envelope) => (
         <div className="stack" key={x.key}>
