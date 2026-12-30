@@ -122,7 +122,6 @@ export const settings = z.object({
   limit: num.min(1).max(50),
   monthly: z.number().min(0).max(10),
   daily: z.number().min(0).max(10),
-  attempts: num.min(1).max(100),
   language: str.max(40),
 })
 export type Settings = z.infer<typeof settings>
@@ -200,7 +199,6 @@ export function empty(): State {
       limit: 5,
       monthly: 10,
       daily: 1,
-      attempts: 100,
       language: '',
     },
     dismissed: [],

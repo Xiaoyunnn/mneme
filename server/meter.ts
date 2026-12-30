@@ -26,7 +26,6 @@ export function route(f: Feature, type?: Kind, cross: boolean = false, advanced:
 export const limits = {
   monthly: Math.min(10, Number(env.AI_MONTHLY_BUDGET_USD || 10)),
   daily: Number(env.AI_DAILY_BUDGET_USD || 1),
-  attempts: Number(env.AI_MAX_DAILY_REQUESTS || 100),
 }
 const visualInput = z.object({
   caption: z.string().max(4000),
@@ -196,7 +195,6 @@ export function meter(
           bound: reservation,
           monthly: Math.floor(limits.monthly * 1e9),
           daily: Math.floor(limits.daily * 1e9),
-          attempts: limits.attempts,
           expected,
         })
         if (status === 'pending') return { k, key, status }

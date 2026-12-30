@@ -20,7 +20,7 @@ export interface Usage {
   }[]
   rows: Row[]
   routes: Record<string, string>
-  limits: { monthly: number; daily: number; attempts: number }
+  limits: { monthly: number; daily: number }
   jobs: {
     key: string
     status: string
@@ -227,7 +227,6 @@ const dollars = (n: number) => (n !== 0 && n < 1e7 ? money(n) : '$' + (n / 1e9).
 
 function Budget({ data: d }: { data: Usage }) {
   const { month, today, reset, tomorrow, projection } = useMemo(() => period(d.rows), [d.rows])
-  const attempts = Math.min(s.prefs.attempts, d.limits.attempts)
   return (
     <>
       <div className="usage-services">
@@ -287,20 +286,12 @@ function Budget({ data: d }: { data: Usage }) {
         )}
         <div className="usage-row">
           <span>
-            Attempts today{' '}
-            <b>
-              {today.attempts} / {attempts}
-            </b>
+            Attempts today <b>{today.attempts}</b>
           </span>
           <span>
             Month forecast <b>{projection === null ? '—' : dollars(projection)}</b>
           </span>
         </div>
-        {today.attempts >= attempts * 0.8 && (
-          <p role="alert">
-            {today.attempts >= attempts ? 'Attempt limit reached' : 'Near attempt limit'}
-          </p>
-        )}
       </div>
       <p className="text-muted">
         Estimates in USD at configured rates. Reserved funds cover pending requests. Limits reset at
@@ -362,7 +353,7 @@ function jobMessage(job: Usage['jobs'][number]) {
     case 'block monthly':
       return 'This request would exceed the monthly AI budget.'
     case 'block attempts':
-      return 'The daily AI request limit has been reached.'
+      return 'The former daily request limit blocked this job. Retry to continue within your budget.'
     case 'duplicate':
       if (job.feature === 'index')
         return 'This passage was already requested. Retry to check for a saved embedding and resume indexing.'

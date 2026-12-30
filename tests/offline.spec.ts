@@ -50,7 +50,7 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
       return route.fulfill({
         json: {
           server: false,
-          limits: { monthly: 10, daily: 1, attempts: 100 },
+          limits: { monthly: 10, daily: 1 },
           prices: [],
           jobs: [],
           routes: {},
@@ -194,7 +194,7 @@ test.describe('Settings requests', () => {
           jobs,
           prices: [],
           routes: {},
-          limits: { monthly: 10, daily: 1, attempts: 100 },
+          limits: { monthly: 10, daily: 1 },
         },
       })
     })
@@ -203,7 +203,11 @@ test.describe('Settings requests', () => {
     await expect(list).toContainText('Retry to check for a saved embedding')
     await expect(list).toContainText('exceed the daily AI budget')
     await expect(list).toContainText('exceed the monthly AI budget')
-    await expect(list).toContainText('daily AI request limit has been reached')
+    await expect(list).toContainText('former daily request limit')
+    await expect(p.getByLabel('Daily attempts')).toHaveCount(0)
+    await expect(p.getByLabel('Daily USD')).toBeVisible()
+    await expect(p.getByLabel('Monthly USD')).toBeVisible()
+    await expect(p.getByText('Attempts today 0', { exact: true })).toBeVisible()
     await expect(list).not.toContainText('duplicate')
   })
 
@@ -237,7 +241,7 @@ test.describe('Settings requests', () => {
             jobs,
             prices: [],
             routes: {},
-            limits: { monthly: 10, daily: 1, attempts: 100 },
+            limits: { monthly: 10, daily: 1 },
           },
         })
       if (action === 'retry') {
@@ -319,7 +323,7 @@ test.describe('Historical note classification', () => {
             jobs: [],
             prices: [],
             routes: { light: 'Synthetic' },
-            limits: { monthly: 10, daily: 1, attempts: 100 },
+            limits: { monthly: 10, daily: 1 },
           },
         })
       expect(action).toBe('classifyHistorical')

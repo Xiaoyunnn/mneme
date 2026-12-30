@@ -95,22 +95,36 @@ grant select,insert on storage.objects to authenticated;`)
     await assert.rejects(a.query("select update_job($1,'job',$2,'{}')", [o, uid()]))
   }
   await a.query('reset role;update prices set verified=true')
-  const reserve = async (
-    client: pg.Client,
-    k: string,
-    amount: number,
-    daily: number = 1e10,
-    attempts: number = 100,
-  ) =>
+  const reserve = async (client: pg.Client, k: string, amount: number, daily: number = 1e10) =>
     (
-      await client.query("select reserve($1,$2,'ask','terra1',0,$3,10000000000,$4,$5,1) status", [
-        o,
-        k,
-        amount,
-        daily,
-        attempts,
-      ])
+      await client.query(
+        "select reserve($1,$2,'ask','terra1',0,$3,10000000000,$4,expected=>1) status",
+        [o, k, amount, daily],
+      )
     ).rows[0].status
+  await a.query(
+    `insert into ledger(owner,key,feature,version,attempt,held,spent,status)
+     select $1,'prior-'||i,'ask','terra1',0,0,1,'settled' from generate_series(1,100) i`,
+    [o],
+  )
+  // Simulate an upgrade with an old preference and a blocked retry key.
+  await a.query("update vault set body=jsonb_set(body,'{prefs,attempts}','100') where owner=$1", [o])
+  await a.query(
+    `insert into ledger(owner,key,feature,version,attempt,held,status)
+     values($1,'request-101','ask','terra1',0,0,'block attempts')`,
+    [o],
+  )
+  await a.query(readFileSync('supabase/migrations/20261230000300_spending_limits.sql', 'utf8'))
+  assert.equal(await reserve(a, 'request-101', 1), 'pending')
+  assert.equal(await reserve(a, 'request-101', 1), 'duplicate')
+  assert.equal((await a.query("select from ledger where status='block attempts'")).rowCount, 1)
+  assert.equal(await reserve(a, 'daily-after-101', 1, 101), 'block daily')
+  const legacy = await a.query(
+    "select reserve($1,'legacy','ask','terra1',0,1,10000000000,10000000000,1,1) status",
+    [o],
+  )
+  assert.equal(legacy.rows[0].status, 'pending')
+  await a.query("update ledger set at=now()-interval '2 months'")
   await a.query(
     "insert into ledger(owner,key,feature,version,attempt,held,spent,status) values($1,'past','ask','terra1',0,0,9950000000,'settled')",
     [o],
@@ -126,7 +140,6 @@ grant select,insert on storage.objects to authenticated;`)
   assert(!(await settle()))
   assert.equal((await a.query("select spent from ledger where key='exact'")).rows[0].spent, '6500000')
   assert.equal(await reserve(a, 'daily', 1, 1), 'block daily')
-  assert.equal(await reserve(a, 'attempt', 1, 1e10, 2), 'block attempts')
   await a.query(
     "update ledger set at=date_trunc('month',now() at time zone 'Asia/Singapore') at time zone 'Asia/Singapore'-interval '1 second'",
   )

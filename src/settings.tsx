@@ -44,7 +44,6 @@ const aiOptions = [
 const budgetFields = [
   ['monthly', 'Monthly USD'],
   ['daily', 'Daily USD'],
-  ['attempts', 'Daily attempts'],
 ] as const
 
 export default function Settings() {

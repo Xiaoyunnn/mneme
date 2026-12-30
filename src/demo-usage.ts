@@ -82,7 +82,7 @@ export function sampleUsage(): Usage {
       vision: prices[0].model,
       embed: prices[2].model,
     },
-    limits: { daily: 1, monthly: 10, attempts: 100 },
+    limits: { daily: 1, monthly: 10 },
     jobs: [
       {
         key: 'sample-1',
