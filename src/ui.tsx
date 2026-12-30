@@ -15,9 +15,6 @@ import {
   LibraryBig,
   Layers,
   Sparkles,
-  ChartCandlestick,
-  Database,
-  Waves,
   Lightbulb,
   Folder,
 } from 'lucide-react'
@@ -116,12 +113,12 @@ const noteTypeIcons = {
   Decision: CircleCheck,
 }
 
-function NoteTypeBadge({ type }: Pick<Note, 'type'>) {
+function NoteTypeBadge({ type, iconOnly = false }: Pick<Note, 'type'> & { iconOnly?: boolean }) {
   const Icon = noteTypeIcons[type]
   return (
-    <span className="note-type" data-type={type}>
+    <span className="note-type" data-type={type} title={iconOnly ? type : undefined}>
       <Icon aria-hidden="true" />
-      {type}
+      {iconOnly ? <span className="sr-only">{type}</span> : type}
     </span>
   )
 }
@@ -137,11 +134,18 @@ export function NoteSummary({
 }) {
   return (
     <>
+      {!preview && <NoteTypeBadge type={note.type} iconOnly />}
       <strong>{title(note)}</strong>
       {preview && <p>{note.aliases[0] || note.body}</p>}
       <span className="note-info">
-        {preview ? <Marker folder={note.folder} /> : <Marker n={note} />}
-        {preview && <NoteTypeBadge type={note.type} />}
+        {preview ? (
+          <>
+            <Marker folder={note.folder} />
+            <NoteTypeBadge type={note.type} />
+          </>
+        ) : (
+          <span className="marker">{note.folder || 'Inbox'}</span>
+        )}
         <time>{time}</time>
       </span>
     </>
@@ -154,19 +158,11 @@ export function collections({ includeInbox = false } = {}) {
   if (includeInbox && !names.includes('Inbox')) names.push('Inbox')
   return names.sort(collectionOrder.compare)
 }
-const recentIcons = new Map([
-  ['Trading', ChartCandlestick],
-  ['Engineering', Database],
-  ['Personal', Waves],
-  ['Ideas', Lightbulb],
-])
-export function Marker({ n, folder }: { n?: Note; folder?: string }) {
-  const f = n?.folder || folder || 'Inbox'
-  const Icon = (n && recentIcons.get(f)) || Folder
+export function Marker({ folder }: { folder: string }) {
   return (
     <span className="marker">
-      <Icon />
-      {f}
+      <Folder aria-hidden="true" />
+      {folder || 'Inbox'}
     </span>
   )
 }
