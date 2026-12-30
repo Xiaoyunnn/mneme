@@ -14,7 +14,7 @@ export function route(f: Feature, type?: Kind, cross = false, advanced = false) 
   if (advanced && (f === 'ask' || type === 'Transfer')) return routes.advanced
   if (f === 'vision' || f === 'ocr') return routes.vision
   if (f === 'index') return routes.embed
-  if (f === 'organize' || (f === 'cards' && !cross && (type === 'Recall' || type === 'Recognition')))
+  if (f === 'classify' || f === 'organize' || (f === 'cards' && !cross && (type === 'Recall' || type === 'Recognition')))
     return routes.light
   return routes.standard
 }
@@ -32,6 +32,7 @@ const maximum = {
   vision: 3000,
   ocr: 4096,
   organize: 2304,
+  classify: 512,
   wiki: 1450,
   ask: 1152,
   cards: 1000,

@@ -25,7 +25,7 @@ import { inspect, pack, removedAssets } from '../shared/portable'
 import { ask, indexNote, organize, generate, consolidate, evaluate, passages } from '../server/ai'
 import { routes, route, meter, type Run } from '../server/meter'
 import { period, totals } from '../shared/usage'
-import { type Store, enabled } from '../server/db'
+import { type Store, enabled, queueClassification, type Work } from '../server/db'
 test('new editor notes require a title and body without changing Markdown or raw captures', () => {
   const save = (title: string, body: string, source?: string) =>
     dispatch(empty(), { op: 'save', id: uid(), v: 0, data: { ...draft(body), title }, source })
@@ -522,10 +522,67 @@ test('changed chunk indexing reuses stored vectors', async () => {
     calls++
     return schema.parse(Array(1536).fill(1))
   }
-  await indexNote(store, n, run)
+  async function indexAll(note: typeof n) {
+    let result = await indexNote(store, note, run)
+    while (typeof result !== 'string') result = await indexNote(store, note, run, result)
+    assert(result)
+  }
+  await indexAll(n)
   const count = calls
-  await indexNote(store, n, run)
+  await indexAll(n)
   assert.equal(calls, count)
-  await indexNote(store, { ...n, v: 2, body: n.body + '\n\n新增内容' }, run)
+  await indexAll({ ...n, v: 2, body: n.body + '\n\n新增内容' })
   assert.equal(calls, count + 1)
+})
+
+test('type changes preserve review evidence, suggestions and original captures', () => {
+  const s = seed()
+  const card = s.cards[0]
+  const ref = card.sources[0]
+  const n = s.notes.find((x) => x.id === ref.id)!
+  const other = s.notes.find((x) => x.id !== ref.id)!
+  s.suggestions = [{
+    a: n.id, av: n.v, b: other.id, bv: other.v, reason: 'Similar', proposal: '', quotes: [],
+  }]
+  const op = { op: 'setType', id: n.id, v: n.v, type: 'Idea' } as const
+  const next = dispatch(s, op)
+  assert.deepEqual(next.captures, s.captures)
+  assert.deepEqual(next.cards[0].memory, card.memory)
+  assert.equal(next.cards[0].sources[0].v, n.v + 1)
+  assert.equal(next.cards[0].stale, card.stale)
+  assert.equal(next.suggestions[0].av, n.v + 1)
+  assert.throws(() => dispatch(next, op), /Conflict/)
+})
+
+test('historical queue checks server permissions and versions and deduplicates confirmed jobs', async () => {
+  const s = seed()
+  Object.assign(process.env, { AI_ENABLED: 'true', OPENAI_API_KEY: 'synthetic' })
+  s.prefs.ai = true
+  const [first, second, privateNote, changed] = s.notes
+  second.type = 'Decision'
+  privateNote.allow = false
+  const versions = { [first.id]: first.v, [second.id]: second.v, [privateNote.id]: privateNote.v, [changed.id]: changed.v + 1 }
+  const jobs = new Map<string, Work>()
+  const store = {
+    o: uid(),
+    db: {
+      from: (name: string) => ({
+        upsert: (rows: Work[], options: object) => {
+          assert.equal(name, 'jobs')
+          assert.deepEqual(options, { onConflict: 'owner,key', ignoreDuplicates: true, count: 'exact' })
+          const before = jobs.size
+          for (const row of rows) jobs.set(row.key, row)
+          return { count: jobs.size - before }
+        },
+      }),
+    },
+  } as unknown as Store
+  await assert.rejects(queueClassification(store, s, versions, false), /AI disabled/)
+  s.prefs.classify = true
+  assert.equal(await queueClassification(store, s, versions, false), 1)
+  assert.equal(await queueClassification(store, s, versions, false), 0)
+  assert.equal(await queueClassification(store, s, versions, true), 1)
+  assert.deepEqual([...jobs.values()].map((j) => j.payload), [first, second].map((n) => ({
+    f: 'classify', ids: [n.id], versions: [n.v], epoch: s.epoch, advanced: false,
+  })))
 })

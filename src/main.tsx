@@ -15,7 +15,7 @@ import {
   Search,
   Plus,
   CloudCheck,
-  Settings2,
+  Settings as SettingsIcon,
   Sun,
   Layers,
   ArrowRight,
@@ -125,11 +125,8 @@ function Sidebar({ count }: { count: number }) {
         <hr />
         <Link to="/settings">
           <Avatar />
-          <div>
-            <strong>{name}</strong>
-            <small>Personal space</small>
-          </div>
-          <Settings2 />
+          <strong>{name}</strong>
+          <SettingsIcon />
         </Link>
       </footer>
     </aside>
@@ -453,7 +450,7 @@ function App() {
         <>
           <Sidebar count={ids.length} />
           <div className="bottom">
-            <Navigation count={ids.length} />
+            <Navigation count={ids.length} bottom />
           </div>
         </>
       )}

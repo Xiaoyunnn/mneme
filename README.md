@@ -59,7 +59,11 @@ order by lease desc
 limit 5;
 ```
 
-The lease is a scheduling timestamp and can be in the future. If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
+A queued job’s lease is its earliest start time. A running worker renews its 90-second lease every 30 seconds and at each checkpoint. After three attempts, an expired claim appears as a failed job on the next queue check. **Settings → AI usage → Background jobs** shows the last completed step and the elapsed time for the latest attempt. For interrupted jobs the time ends at the last confirmed update. Check for a delivered message before retrying Telegram.
+
+Indexing saves progress after each passage and yields to the queue after at most three passages. A retry continues from the saved position when the model, note version and permissions still match. Changing the embedding model restarts indexing for that note. Each new embedding still counts toward AI limits.
+
+If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
 
 ## Work with notes in Codex
 
@@ -104,6 +108,14 @@ curl -i http://localhost:8888/api/missing
 ```
 
 Expect HTML for the first two, JSON 401 for the third, then 403, 403 and 404. A 200 HTML response for an API route indicates a routing error.
+
+## Classify historical notes
+
+In **Settings → Privacy & AI**, turn on **Enable AI** and **Allow AI to classify historical notes**. Wait for settings to sync, then choose **AI usage → Historical notes → Classify historical notes**. By default the selection covers active Knowledge notes with titles and text, including Obsidian imports. Select **Also reclassify other note types** to include existing labels. Private notes, excluded collections and notes with AI disabled are skipped.
+
+Review the count and model before confirming. Each eligible note can use a metered request plus retries on the light model. The classifier reads the title and body, using the beginning and end for long notes. It skips attachments and leading YAML metadata. Changed types appear in version history. The note text, tags, collection, links and original captures stay unchanged. The local demo previews the selection without calling OpenAI.
+
+Refresh Background jobs to check progress and sync to see the new badges in Library. You can correct a type in the editor. Classification is separate from semantic indexing and automatic organization.
 
 ## Import an existing backup with the initial deployment
 

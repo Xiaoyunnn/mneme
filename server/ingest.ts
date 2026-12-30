@@ -1,3 +1,4 @@
+import type { Checkpoint } from './lease'
 import { z } from 'zod'
 import { allowed, note, uid, type State, type Note, type Extract } from '../shared/core'
 import { automatic, change, enabled, files, type Store, type Work } from './db'
@@ -122,10 +123,12 @@ export async function processExtraction(
   p: Extraction,
   provider?: Provider,
   web = fetchArticle,
+  checkpoint?: Checkpoint,
 ) {
   const { s, rev } = await store.read()
   const n = eligibleExtraction(s, p)
   if (!n) return
+  if (!p.pages) await checkpoint?.('Checked source permissions')
   async function guard() {
     const latest = await store.read()
     if (!eligibleExtraction(latest.s, p)) throw Error('Permissions or version changed')
@@ -138,6 +141,7 @@ export async function processExtraction(
     const blob = await files(store, file.id)
     if (!blob.size || blob.size !== file.size || blob.size > 4_000_000) throw Error('Invalid attachment')
     const bytes = Buffer.from(await blob.arrayBuffer())
+    if (!p.pages) await checkpoint?.('Read attachment')
     if (p.kind === 'image') result = await analyzeImage(run, bytes, file.mime, n.body)
     else {
       const { readPdf } = await import('./extract/pdf')
@@ -173,6 +177,7 @@ export async function processExtraction(
     allow: n.allow && !/#private\b/i.test(clean),
   }
   await guard()
+  await checkpoint?.('Extracted text')
   const storage = store.db.storage.from('attachments')
   const path = store.o + '/' + id
   const { error } = await storage.upload(path, Buffer.from(clean), {

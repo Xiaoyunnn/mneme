@@ -164,7 +164,15 @@ test.describe('Settings requests', () => {
   test('locks the button until the request resolves or fails', async ({ page: p }) => {
     await signedIn(p, uid())
     const jobs = [
-      { key: 'first', kind: 'delivery', status: 'failed' },
+      {
+        key: 'first',
+        kind: 'delivery',
+        status: 'failed',
+        error: 'Lease expired',
+        tries: 3,
+        elapsed_ms: 62000,
+        last_step: 'Prepared Telegram message',
+      },
       { key: 'second', kind: 'telegram', command: 'saved', status: 'failed' },
     ]
     let calls = 0
@@ -223,6 +231,9 @@ test.describe('Settings requests', () => {
     await expect(p.locator('.notice')).toContainText('Delivery queued')
     await expect(button).toBeEnabled()
     expect(calls).toBe(2)
+    await expect(p.getByText(/worker stopped reporting progress/)).toBeVisible()
+    await expect(p.getByText('Attempt 3 of 3 · Last update at 1m 2s')).toBeVisible()
+    await expect(p.getByText('Last completed step · Prepared Telegram message')).toBeVisible()
     const job = p.getByRole('listitem').filter({ hasText: 'Telegram save confirmation' })
     await job.getByRole('button', { name: 'Retry job' }).click()
     await expect(job).toContainText('Queued')
@@ -232,5 +243,46 @@ test.describe('Settings requests', () => {
     await expect(p.getByText('Telegram review delivery')).toHaveCount(0)
     await expect(job).toContainText('Queued')
     expect(jobs.map((j) => j.key)).toEqual(['second'])
+  })
+})
+
+test.describe('Historical note classification', () => {
+  test.use({ serviceWorkers: 'block' })
+  test('confirms scope, excludes private notes and queues only selected versions', async ({ page: p }) => {
+    await signedIn(p, uid())
+    const s = seed()
+    s.prefs.ai = s.prefs.classify = true
+    s.notes = s.notes.slice(0, 3)
+    s.notes[1].type = 'Experience'
+    s.notes[2].allow = false
+    const requests: unknown[] = []
+    await p.route('**/api/mneme', async (route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'sync') return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+      if (action === 'usage') return route.fulfill({ json: {
+        server: true, rows: [], jobs: [], prices: [], routes: { light: 'Synthetic' },
+        limits: { monthly: 10, daily: 1, attempts: 100 },
+      } })
+      expect(action).toBe('classifyHistorical')
+      requests.push(data)
+      return route.fulfill({ json: { queued: 1 } })
+    })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const button = p.getByRole('button', { name: 'Classify historical notes' })
+    p.once('dialog', (dialog) => dialog.dismiss())
+    await button.click()
+    expect(requests).toHaveLength(0)
+    p.once('dialog', (dialog) => dialog.accept())
+    await button.click()
+    await expect(p.getByText(/1 new classification/)).toBeVisible()
+    const versions = { [s.notes[0].id]: s.notes[0].v }
+    expect(requests).toEqual([{ versions, includeOtherTypes: false }])
+    await p.getByLabel('Also reclassify other note types').check()
+    p.once('dialog', (dialog) => dialog.accept())
+    await button.click()
+    await expect(p.getByText(/1 new classification/)).toBeVisible()
+    expect(requests[1]).toEqual({
+      versions: { ...versions, [s.notes[1].id]: s.notes[1].v }, includeOtherTypes: true,
+    })
   })
 })

@@ -4,6 +4,7 @@ import type { Feature } from './db'
 
 const prompts = {
   organize: 'ingest',
+  classify: 'classify',
   vision: 'vision',
   ocr: 'ocr',
   wiki: 'lint',

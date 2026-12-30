@@ -168,6 +168,25 @@ select key,status,tries,lease,error from public.jobs
 
 Resume the same session from the web after rating in Telegram. Repeated callbacks must leave only one grade. See [Netlify scheduling](https://docs.netlify.com/build/functions/scheduled-functions/) and [background work](https://docs.netlify.com/build/functions/background-functions/). Pause daily delivery in Settings. For an immediate shutdown disable Telegram access, call Bot API deleteWebhook using your private shell, disable the server switch and redeploy. Rotate leaked secrets.
 
+## Background job upgrades
+
+Apply `20261230000100_job_progress.sql` through the Supabase migration workflow above **before deploying the updated Netlify functions**. The worker uses the new `update_job` RPC and Settings reads new job columns. Existing jobs keep their payloads. Older jobs have no timing data until a new attempt starts.
+
+For troubleshooting, inspect the latest attempt without selecting private job payloads or worker tokens.
+
+```sql
+select kind, status, tries, started_at, elapsed_ms, last_step, lease, error
+from public.jobs
+where status in ('ready', 'running', 'failed')
+order by lease desc limit 20;
+```
+
+For an interrupted worker, elapsed time ends at the last successful checkpoint or heartbeat. Renewal cannot extend a hosting provider's execution limit. If the same step repeatedly stalls, check Netlify function logs for timeouts before retrying.
+
+## Historical classification
+
+Apply `20261230000200_retain_note_embeddings.sql` after the job progress migration. It keeps embeddings current for permitted notes when a new version leaves the indexed text unchanged. Classification uses the existing `AI_MODEL_LIGHT` route and verified model prices. It requires server AI, the owner’s AI and classification permissions, and confirmation in Settings. See [Classify historical notes](README.md#classify-historical-notes).
+
 ## Source ingestion
 
 1. Apply the reviewed migration `20261229000100_extracted_sources.sql` using the migration steps above **before deploying the functions**. It adds plain text to the private attachments bucket, a nullable visual token ceiling to the price table and cleanup triggers for temporary processing data. It enables no paid features.

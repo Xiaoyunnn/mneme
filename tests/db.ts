@@ -66,6 +66,12 @@ grant select,insert on storage.objects to authenticated;`)
   assert(!(await commit()).rows[0].ok)
   const vec = JSON.stringify([1, ...Array(1535).fill(0)])
   await a.query("select save_chunk($1,$2,1,0,'embed','h',$3)", [o, s.notes[0].id, vec])
+  await a.query('begin')
+  await a.query('update documents set v=2 where owner=$1 and id=$2', [o, s.notes[0].id])
+  assert.equal((await a.query('select v from chunks')).rows[0].v, 2)
+  await a.query("update documents set v=3,content='Changed' where owner=$1 and id=$2", [o, s.notes[0].id])
+  assert.equal((await a.query('select v from chunks')).rows[0].v, 2)
+  await a.query('rollback')
   for (const [q, v] of [
     ['游泳', null],
     ['different wording', vec],
@@ -83,6 +89,7 @@ grant select,insert on storage.objects to authenticated;`)
     await assert.rejects(a.query('delete from vault'))
     await assert.rejects(a.query("select find_notes($1,'x',null,'x',false)", [o]))
     await assert.rejects(a.query('select claim($1)', [o]))
+    await assert.rejects(a.query("select update_job($1,'job',$2,'{}')", [o, uid()]))
   }
   await a.query('reset role;update prices set verified=true')
   const reserve = async (client: pg.Client, k: string, amount: number, daily = 1e10, attempts = 100) =>
@@ -159,11 +166,75 @@ grant select,insert on storage.objects to authenticated;`)
   })
   assert(await save(graded, 3, tasks))
   assert.equal((await a.query('select * from jobs')).rowCount, 2)
-  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 1)
-  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 1)
-  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 0)
-  await a.query("update jobs set lease=now()-interval '2 minutes'")
-  assert.equal((await a.query('select * from claim($1)', [o])).rowCount, 1)
+  const take = async () => (await a.query('select * from claim($1)', [o])).rows[0]
+  const firstClaim = await take()
+  const secondClaim = await take()
+  assert.notEqual(firstClaim.key, secondClaim.key)
+  assert.equal(await take(), undefined)
+  const report = async (token: string, patch: object, owner = o) =>
+    (await b.query('select update_job($1,$2,$3,$4) ok', [owner, firstClaim.key, token, patch]))
+      .rows[0].ok
+  await a.query(
+    `update jobs set started_at=now()-interval '30 seconds',
+    lease=now()+interval '2 seconds' where key=$1`,
+    [firstClaim.key],
+  )
+  assert.equal(await report(firstClaim.claim_id, {}, other), false)
+  assert(
+    await report(firstClaim.claim_id, {
+      step: 'Indexed 1 of 4 passages',
+      payload: { cursor: { next: 1 } },
+    }),
+  )
+  assert(await report(firstClaim.claim_id, {}))
+  const jobProgress = (
+    await a.query(
+      `select *, lease>now()+interval '80 seconds' renewed
+      from jobs where key=$1`,
+      [firstClaim.key],
+    )
+  ).rows[0]
+  assert(jobProgress.renewed)
+  assert(jobProgress.elapsed_ms >= 30000)
+  assert.equal(jobProgress.last_step, 'Indexed 1 of 4 passages')
+  const expire = () =>
+    a.query("update jobs set lease=now()-interval '2 minutes' where key=$1", [firstClaim.key])
+  await expire()
+  assert.equal(await report(firstClaim.claim_id, {}), false)
+  const reclaimed = await take()
+  assert.equal(reclaimed.payload.cursor.next, 1)
+  assert.equal(reclaimed.tries, 2)
+  assert.equal(await report(firstClaim.claim_id, { status: 'done', payload: null }), false)
+  assert(await report(reclaimed.claim_id, { status: 'ready' }))
+  const resumed = await take()
+  assert.equal(resumed.tries, 1)
+  assert.equal(await report(firstClaim.claim_id, {}), false)
+  for (const tries of [2, 3]) {
+    await expire()
+    assert.equal((await take()).tries, tries)
+  }
+  await expire()
+  assert.equal(await take(), undefined)
+  const failed = (await a.query('select * from jobs where key=$1', [firstClaim.key])).rows[0]
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.error, 'Lease expired')
+  assert.equal(failed.last_step, jobProgress.last_step)
+  assert.equal(failed.claim_id, null)
+  await a.query("update jobs set status='ready', tries=0, lease=now() where key=$1", [firstClaim.key])
+  const manual = await take()
+  assert.equal(manual.payload.cursor.next, 1)
+  assert(await report(manual.claim_id, { status: 'ready', error: 'Database unavailable' }))
+  assert.equal(await take(), undefined)
+  await expire()
+  const retry = await take()
+  assert.equal(retry.tries, 2)
+  assert(await report(retry.claim_id, { status: 'done', payload: null, step: 'Finished' }))
+  assert.equal(await report(retry.claim_id, {}), false)
+  const done = (await a.query('select * from jobs where key=$1', [firstClaim.key])).rows[0]
+  assert.equal(done.payload, null)
+  assert.equal(done.status, 'done')
+  assert.equal(done.last_step, 'Finished')
+  assert.equal(done.error, null)
   const backup = await read()
   const hidden = dispatch(backup, {
     op: 'save',

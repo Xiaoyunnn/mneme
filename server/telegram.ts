@@ -1,3 +1,4 @@
+import type { Checkpoint } from './lease'
 import { Api, InlineKeyboard, type Context } from 'grammy'
 import { timingSafeEqual } from 'node:crypto'
 import {
@@ -124,7 +125,7 @@ export function callback(s: State, data: string) {
   if (action === 'rate') return change(s, { op: 'grade', session, id: c.id, v: c.v, rating: +arg })
   return s
 }
-export async function telegram(store: Store, p: Payload) {
+export async function telegram(store: Store, p: Payload, checkpoint?: Checkpoint) {
   if (
     !production() ||
     env.TELEGRAM_ENABLED !== 'true' ||
@@ -132,7 +133,7 @@ export async function telegram(store: Store, p: Payload) {
     !env.TELEGRAM_CHAT_ID
   )
     return
-  return deliver(store, p, new Api(env.TELEGRAM_BOT_TOKEN), env.TELEGRAM_CHAT_ID)
+  return deliver(store, p, new Api(env.TELEGRAM_BOT_TOKEN), env.TELEGRAM_CHAT_ID, fetch, checkpoint)
 }
 export async function deliver(
   store: Store,
@@ -140,10 +141,12 @@ export async function deliver(
   api: Pick<Api, 'sendMessage' | 'getFile'>,
   chat: string,
   download: typeof fetch = fetch,
+  checkpoint?: Checkpoint,
 ) {
   let { s, rev } = await store.read()
   if (!s.prefs.telegram || (p.date && (!s.prefs.delivery || p.date !== day(Date.now(), zone)))) return
   async function say(text: string, buttons?: InlineKeyboard) {
+    await checkpoint?.('Prepared Telegram message')
     const latest = await store.read()
     if (!latest.s.prefs.telegram || latest.rev !== rev) throw Error('Changed before delivery')
     return api.sendMessage(chat, text.slice(0, 4050), {
@@ -195,6 +198,7 @@ export async function deliver(
       const rejected = (reason: string) =>
         say((n.body.trim() ? 'Caption saved to ' + n.folder + '. ' : '') + reason, open(n.id))
       if (f.size && f.size > 4000000) return rejected('File exceeds the 4 MB limit.')
+      await checkpoint?.('Checked attachment size')
       const remote = await api.getFile(f.ref)
       if (!remote.file_path || !remote.file_size || remote.file_size > 4000000)
         return rejected('File unavailable.')

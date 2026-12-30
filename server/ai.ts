@@ -1,3 +1,4 @@
+import type { Checkpoint } from './lease'
 import { z } from 'zod'
 import {
   allowed,
@@ -330,22 +331,38 @@ export async function consolidate(s: State, a: Note, b: Note, run: Run) {
     ],
   }
 }
-export async function indexNote(store: Store, n: Note, run: Run) {
+type IndexCursor = { model: string; next: number }
+export async function indexNote(
+  store: Store,
+  n: Note,
+  run: Run,
+  cursor?: IndexCursor,
+  saved?: (cursor: IndexCursor, total: number) => Promise<void>,
+) {
   const model = routes.embed,
     owner = store.o
   const parts = chunks(n)
-  let primary = ''
-  for (const [part, text] of parts.entries()) {
-    const digest = hash(text)
-    const { data } = await store.db
+  // A model change invalidates the cursor. Note version and permissions are
+  // checked on every claim and again by save_chunk.
+  const start = cursor?.model === model ? cursor.next : 0
+  const end = Math.min(parts.length, start + 3)
+  async function cached(digest: string) {
+    const { data, error } = await store.db
       .from('chunks')
       .select('embedding')
       .eq('owner', owner)
       .eq('hash', digest)
       .eq('model', model)
       .limit(1)
+    if (error) throw Error('Database unavailable')
+    return data?.[0]?.embedding as string | undefined
+  }
+  let primary = ''
+  for (let part = start; part < end; part++) {
+    const text = parts[part],
+      digest = hash(text)
     const embedding =
-      data?.[0]?.embedding || JSON.stringify(await run('index', text, vector, model, true))
+      (await cached(digest)) || JSON.stringify(await run('index', text, vector, model, true))
     if (!part) primary = embedding
     const { error } = await store.db.rpc('save_chunk', {
       o: owner,
@@ -357,10 +374,33 @@ export async function indexNote(store: Store, n: Note, run: Run) {
       vec: embedding,
     })
     if (error) throw Error('Stale chunk')
+    await saved?.({ model, next: part + 1 }, parts.length)
+  }
+  if (end < parts.length) return { model, next: end }
+  // Keep vectors out of job payloads, even across a retry of the final search.
+  if (start) {
+    primary = (await cached(hash(parts[0]))) || ''
+    if (!primary) throw Error('Stale chunk')
   }
   return primary
 }
+const classification = z.object({ type: z.enum(kinds) })
+
+// Sample both ends of long notes so conclusions are represented. Bound the
+// sample by UTF-8 bytes and remove import metadata from the model input.
+function typeEvidence(n: Note) {
+  const text = n.body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim()
+  const bytes = Buffer.from(text)
+  if (bytes.length <= 12000) return { title: n.title, text }
+  return {
+    title: n.title,
+    beginning: bytes.subarray(0, 8000).toString().replace(/�$/, ''),
+    ending: bytes.subarray(-4000).toString().replace(/^�+/, ''),
+  }
+}
+
 export type AIJob = {
+  cursor?: IndexCursor
   digest?: Digest
   notifyCapture?: boolean
   ids: string[]
@@ -369,7 +409,12 @@ export type AIJob = {
   f: Feature
   advanced: boolean
 }
-export async function processAI(store: Store, p: AIJob, provider?: Provider) {
+export async function processAI(
+  store: Store,
+  p: AIJob,
+  provider?: Provider,
+  checkpoint?: Checkpoint,
+): Promise<AIJob | undefined> {
   const { s, rev } = await store.read()
   const notes = p.ids.map((id) => note(s, id)!)
   if (
@@ -381,8 +426,20 @@ export async function processAI(store: Store, p: AIJob, provider?: Provider) {
   const run = meter(store, s, rev, provider),
     work: Work[] = [],
     n = notes[0]
+  if (!p.cursor && !p.digest) await checkpoint?.('Checked note permissions')
+  if (p.f === 'classify') {
+    const { type } = await run('classify', typeEvidence(n), classification)
+    if (type === n.type) return
+    await checkpoint?.('Selected note type')
+    const next = change(s, { op: 'setType', id: n.id, v: n.v, type }, uid(), 'AI classification')
+    if (!(await store.commit(rev, next))) throw Error('Version changed')
+    return
+  }
   if (p.f === 'index') {
-    const vec = await indexNote(store, n, run)
+    const vec = await indexNote(store, n, run, p.cursor, async (cursor, total) => {
+      await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', { ...p, cursor })
+    })
+    if (typeof vec !== 'string') return { ...p, cursor: vec }
     if (!vec) return
     const hits = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
       q: n.body.slice(0, 500),
@@ -449,5 +506,6 @@ export async function processAI(store: Store, p: AIJob, provider?: Provider) {
     automatic(next, note(next, n.id)!, work, false)
   if (p.f === 'organize' && p.notifyCapture)
     work.push(...completion(next, note(next, n.id)!, 'organized', work))
+  await checkpoint?.('Prepared note changes')
   if (!enabled(next, p.f) || !(await store.commit(rev, next, work))) throw Error('Version changed')
 }

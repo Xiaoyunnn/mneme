@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { uid, allowed, envelope, note, schema, active } from '../../shared/core'
 import { ask, evaluate, search } from '../../server/ai'
 import { meter, limits, routes } from '../../server/meter'
-import { connection, change, env, hash, job, zone, production, enqueue } from '../../server/db'
+import { connection, change, env, hash, job, zone, production, enqueue, queueClassification } from '../../server/db'
 import { afterWebSave, eligibleExtraction, type Extraction } from '../../server/ingest'
 import { drain } from '../../server/jobs'
 const json = (value: unknown, status = 200) =>
@@ -78,6 +78,15 @@ export default async function handler(req: Request) {
       const c = s.cards.find((c) => c.id === id)
       if (c) return json(await evaluate(s, c, text, meter(store, s, rev)))
     }
+    if (action === 'classifyHistorical') {
+      const { versions, includeOtherTypes } = z.object({
+        versions: z.record(z.uuid(), z.int().positive()),
+        includeOtherTypes: z.boolean(),
+      }).parse(data)
+      const queued = await queueClassification(store, s, versions, includeOtherTypes)
+      if (queued) await wake()
+      return json({ queued })
+    }
     if (action === 'generate') {
       const { feature, ids, advanced } = z
         .object({
@@ -143,7 +152,16 @@ export default async function handler(req: Request) {
       }
       const { data: retried, error } = await db
         .from('jobs')
-        .update({ payload, tries: 0, error: null, status: 'ready', lease: new Date().toISOString() })
+        .update({
+          payload,
+          tries: 0,
+          error: null,
+          status: 'ready',
+          lease: new Date().toISOString(),
+          elapsed_ms: null,
+          started_at: null,
+          claim_id: null,
+        })
         .eq('owner', o)
         .eq('status', 'failed')
         .eq('key', key)
@@ -158,7 +176,7 @@ export default async function handler(req: Request) {
       db
         .from('jobs')
         .select(
-          'status,key,kind,error,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0,command:payload->>cmd,attachment:payload->file->>mime',
+          'status,key,kind,error,tries,elapsed_ms,last_step,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0,command:payload->>cmd,attachment:payload->file->>mime',
         )
         .eq('owner', o)
         .in('status', ['failed', 'ready', 'running'])

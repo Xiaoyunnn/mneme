@@ -2,9 +2,16 @@ import * as Dialog from '@radix-ui/react-dialog'
 import type { ReactNode } from 'react'
 import {
   Bookmark,
+  BookOpen,
+  Footprints,
+  Link2,
+  CircleHelp,
+  NotebookPen,
+  CircleCheck,
   Ellipsis,
   X,
   Sun,
+  Settings,
   LibraryBig,
   Layers,
   Sparkles,
@@ -26,11 +33,13 @@ export const nav = [
   ['/review', 'Review', Layers],
   ['/ask', 'Ask', Sparkles],
 ] as const
-export function Navigation({ count }: { count: number }) {
+const bottomNav = [...nav, ['/settings', 'Settings', Settings]] as const
+
+export function Navigation({ count, bottom = false }: { count: number; bottom?: boolean }) {
   const path = useLocation().pathname
   return (
     <nav>
-      {nav.map(([url, label, Icon]) => (
+      {(bottom ? bottomNav : nav).map(([url, label, Icon]) => (
         <Link
           key={url}
           to={url}
@@ -97,6 +106,26 @@ export function Pin({ n }: { n: Note }) {
   )
 }
 
+const noteTypeIcons = {
+  Knowledge: BookOpen,
+  Experience: Footprints,
+  Reference: Link2,
+  Idea: Lightbulb,
+  'Open question': CircleHelp,
+  Reflection: NotebookPen,
+  Decision: CircleCheck,
+}
+
+function NoteTypeBadge({ type }: Pick<Note, 'type'>) {
+  const Icon = noteTypeIcons[type]
+  return (
+    <span className="note-type" data-type={type}>
+      <Icon aria-hidden="true" />
+      {type}
+    </span>
+  )
+}
+
 export function NoteSummary({
   note,
   time,
@@ -110,8 +139,11 @@ export function NoteSummary({
     <>
       <strong>{title(note)}</strong>
       {preview && <p>{note.aliases[0] || note.body}</p>}
-      <Marker n={note} />
-      <time>{time}</time>
+      <span className="note-info">
+        {preview ? <Marker folder={note.folder} /> : <Marker n={note} />}
+        {preview && <NoteTypeBadge type={note.type} />}
+        <time>{time}</time>
+      </span>
     </>
   )
 }
@@ -122,12 +154,17 @@ export function collections({ includeInbox = false } = {}) {
   if (includeInbox && !names.includes('Inbox')) names.push('Inbox')
   return names.sort(collectionOrder.compare)
 }
+const recentIcons = new Map([
+  ['Trading', ChartCandlestick],
+  ['Engineering', Database],
+  ['Personal', Waves],
+  ['Ideas', Lightbulb],
+])
 export function Marker({ n, folder }: { n?: Note; folder?: string }) {
   const f = n?.folder || folder || 'Inbox'
-  const i = ['Trading', 'Engineering', 'Personal', 'Ideas', 'Inbox'].indexOf(f)
-  const Icon = n ? [ChartCandlestick, Database, Waves, Lightbulb][i] || Folder : Folder
+  const Icon = (n && recentIcons.get(f)) || Folder
   return (
-    <span className={'marker c' + i}>
+    <span className="marker">
       <Icon />
       {f}
     </span>

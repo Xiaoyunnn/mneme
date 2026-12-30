@@ -406,3 +406,124 @@ test('Telegram validates image documents and retains the original file without r
     assert.equal((f.work[0].payload as Extraction).kind, 'image')
   }
 })
+
+test('index jobs resume after interruption, limit each claim and search only after the last passage', async () => {
+  const s = capture('One\n\n二\n\nThree\n\n四\n\nFive\n\n六')
+  s.prefs.index = true
+  const f = fixture(s)
+  const n = s.notes[0]
+  const task: AIJob = { f: 'index', epoch: s.epoch, versions: [n.v], ids: [n.id], advanced: false }
+  const cache = new Map<string, string>()
+  const writes: number[] = []
+  let searches = 0
+  let digest = ''
+  const db = f.store.db
+  const query = {
+    select: () => query,
+    eq: (key: string, value: string) => {
+      if (key === 'hash') digest = value
+      return query
+    },
+    limit: () => ({ data: cache.has(digest) ? [{ embedding: cache.get(digest) }] : [] }),
+  }
+  const store = {
+    ...f.store,
+    db: {
+      ...db,
+      from: (table: string) => (table === 'chunks' ? query : db.from(table)),
+      rpc: async (fn: string, args: { idx: number; vec: string; digest: string }) => {
+        assert.equal(fn, 'save_chunk')
+        writes.push(args.idx)
+        cache.set(args.digest, args.vec)
+        return {}
+      },
+    },
+    rpc: async (fn: string, args: { vec: string }) => {
+      if (fn === 'find_notes') {
+        searches++
+        assert.equal(args.vec, cache.values().next().value)
+      }
+      return f.store.rpc(fn, args)
+    },
+  } as unknown as Store
+  const embed: Provider = async (_, embedding) => {
+    assert(embedding)
+    return { value: Array(1536).fill(writes.length + 1), i: 4, c: 0, u: 0, r: 0 }
+  }
+  let saved = task
+  await assert.rejects(
+    processAI(store, task, embed, async (step, payload) => {
+      if (payload) {
+        saved = payload as AIJob
+        assert.equal(step, 'Indexed 1 of 6 passages')
+        throw Error('Interrupted')
+      }
+    }),
+    /Interrupted/,
+  )
+  assert.equal(saved.cursor?.next, 1)
+  const next = await processAI(store, saved, embed)
+  assert.equal(next?.cursor?.next, 4)
+  assert.equal(searches, 0)
+  assert.equal(await processAI(store, next!, embed), undefined)
+  assert.deepEqual(writes, [0, 1, 2, 3, 4, 5])
+  assert.equal(f.settled, 6)
+  assert.equal(searches, 1)
+  s.prefs.index = false
+  await processAI(store, saved, embed)
+  assert.equal(f.settled, 6)
+})
+
+test('historical classification meters a type-only revision and keeps the original intact', async () => {
+  const s = capture('---\nowner: synthetic\n---\n我们决定迁移。\n' + '说明'.repeat(5000) + '\nDecision made')
+  Object.assign(s.prefs, { classify: true, organize: false, index: true, cards: true })
+  const n = s.notes[0]
+  n.path = 'Example/迁移.md'
+  n.tags = ['example']
+  n.aliases = ['示例']
+  const f = fixture(s)
+  const task: AIJob = { f: 'classify', ids: [n.id], versions: [n.v], epoch: s.epoch, advanced: false }
+  await processAI(f.store, task, async (body, embedding) => {
+    assert(!embedding)
+    const request = body as { model: string; messages: { content: string }[] }
+    assert.equal(request.model, routes.light)
+    const input = request.messages[1].content
+    assert(!input.includes('owner: synthetic'))
+    assert.match(input, /我们决定迁移/)
+    assert.match(input, /Decision made/)
+    return provider({ type: 'Decision', title: 'Injected', markdown: 'Discard' })(body, embedding)
+  })
+  const next = f.state.notes[0]
+  assert.equal(next.v, n.v + 1)
+  assert.equal(next.type, 'Decision')
+  assert.equal(next.history.at(-1)?.type, 'Knowledge')
+  assert.equal(next.author, 'AI classification')
+  for (const field of ['body', 'title', 'folder', 'tags', 'aliases', 'files', 'path', 'policy', 'links', 'allow'] as const)
+    assert.deepEqual(next[field], n[field])
+  assert.deepEqual(f.state.captures, s.captures)
+  assert.equal(f.work.length, 0)
+  assert.equal(f.reservations[0].f, 'classify')
+  assert.equal(f.settled, 1)
+  await processAI(f.store, task, provider({ type: 'Reference' }))
+  assert.equal(f.settled, 1)
+  await processAI(f.store, { ...task, versions: [next.v] }, provider({ type: 'Decision' }))
+  assert.equal(f.state.notes[0].v, next.v)
+  assert.equal(f.settled, 2)
+})
+
+test('classification skips revoked or excluded notes and rejects invalid model types', async () => {
+  const s = capture('Example')
+  const f = fixture(s)
+  const n = s.notes[0]
+  const task: AIJob = { f: 'classify', ids: [n.id], versions: [n.v], epoch: s.epoch, advanced: false }
+  const invalid = provider({ type: 'Unrecognized' })
+  await processAI(f.store, task, invalid)
+  s.prefs.classify = true
+  s.prefs.blocked = [n.folder]
+  await processAI(f.store, task, invalid)
+  s.prefs.blocked = []
+  await processAI(f.store, { ...task, epoch: task.epoch + 1 }, invalid)
+  assert.equal(f.reservations.length, 0)
+  await assert.rejects(processAI(f.store, task, invalid), /Invalid response/)
+  assert.equal(f.state.notes[0].v, n.v)
+})

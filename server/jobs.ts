@@ -1,3 +1,4 @@
+import { withLease } from './lease'
 import { jobError } from './job-errors'
 import { connection, production, env, enqueue, type Store } from './db'
 import { assets } from '../shared/portable'
@@ -12,7 +13,7 @@ export async function drain(store: Store, limit = 4) {
     const [item] =
       await store.rpc<
         Array<
-          { key: string; tries: number } & (
+          { key: string; claim_id: string; tries: number } & (
             | { kind: 'ai'; payload: AIJob }
             | { kind: 'cleanup'; payload: string[] }
             | { kind: 'telegram' | 'delivery' | 'notice'; payload: Payload }
@@ -21,84 +22,72 @@ export async function drain(store: Store, limit = 4) {
         >
       >('claim')
     if (!item) return
-    let update: {
-      status: string
-      payload?: unknown
-      tries?: number
-      lease?: string
-      error: string | null
-    } = {
-      status: 'done',
-      error: null,
-      ...(item.kind === 'telegram' && item.payload.cmd === 'ask' ? {} : { payload: null }),
-    }
-    try {
-      if (item.kind === 'ai' || item.kind === 'extract') {
-        const progress =
-          item.kind === 'extract'
-            ? await processExtraction(store, item.payload)
-            : await processAI(store, item.payload)
-        if (progress)
-          update = {
-            payload: progress,
-            status: 'ready',
-            tries: 0,
-            error: null,
-            lease: new Date().toISOString(),
+    const update = await withLease(store, item, async (checkpoint) => {
+      try {
+        if (item.kind === 'ai' || item.kind === 'extract') {
+          const progress =
+            item.kind === 'extract'
+              ? await processExtraction(store, item.payload, undefined, undefined, checkpoint)
+              : await processAI(store, item.payload, undefined, checkpoint)
+          if (progress) {
+            const step =
+              'pages' in progress
+                ? 'Transcribed ' + Object.keys(progress.pages ?? {}).length + ' scanned pages'
+                : 'digest' in progress
+                  ? 'Summarized a source section'
+                  : undefined
+            return { payload: progress, status: 'ready', step }
           }
-      } else if (item.kind === 'cleanup') {
-        const retained = new Set(assets((await store.read()).s).map((x) => x.id))
-        const paths = item.payload.filter((id) => !retained.has(id)).map((id) => store.o + '/' + id)
-        if (paths.length) {
-          const { error } = await store.db.storage.from('attachments').remove(paths)
-          if (error) throw Error('Cleanup failed')
+        } else if (item.kind === 'cleanup') {
+          const retained = new Set(assets((await store.read()).s).map((x) => x.id))
+          const paths = item.payload
+            .filter((id) => !retained.has(id))
+            .map((id) => store.o + '/' + id)
+          await checkpoint('Checked file references')
+          if (paths.length) {
+            const { error } = await store.db.storage.from('attachments').remove(paths)
+            if (error) throw Error('Cleanup failed')
+          }
+        } else if (item.kind === 'notice' && item.payload.after?.length) {
+          const { data, error } = await store.db
+            .from('jobs')
+            .select('status')
+            .eq('owner', store.o)
+            .in('key', item.payload.after)
+          if (error || !data) throw Error('Jobs unavailable')
+          if (data.some((j) => j.status === 'ready' || j.status === 'running')) {
+            return { status: 'ready', waiting: true, step: 'Checked related jobs' }
+          } else
+            await telegram(
+              store,
+              {
+                ...item.payload,
+                partial:
+                  data.length < new Set(item.payload.after).size ||
+                  data.some((j) => j.status !== 'done'),
+              },
+              checkpoint,
+            )
+        } else await telegram(store, item.payload, checkpoint)
+        return {
+          status: 'done',
+          step: 'Finished',
+          ...(item.kind === 'telegram' && item.payload.cmd === 'ask' ? {} : { payload: null }),
         }
-      } else if (item.kind === 'notice' && item.payload.after?.length) {
-        const { data, error } = await store.db
-          .from('jobs')
-          .select('status')
-          .eq('owner', store.o)
-          .in('key', item.payload.after)
-        if (error || !data) throw Error('Jobs unavailable')
-        if (data.some((j) => j.status === 'ready' || j.status === 'running')) {
-          update = {
-            status: 'ready',
-            tries: 0,
-            lease: new Date(Date.now() + 5000).toISOString(),
-            error: null,
-          }
-        } else
-          await telegram(store, {
-            ...item.payload,
-            partial:
-              data.length < new Set(item.payload.after).size || data.some((j) => j.status !== 'done'),
-          })
-      } else await telegram(store, item.payload)
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : ''
-      const retry =
-        item.tries < 3 &&
-        !(
-          /block|duplicate|disabled|version changed|pricing|unsafe|limit|no readable|needs OCR/i.test(
-            msg,
-          ) ||
-          ((item.kind === 'ai' || item.kind === 'extract') && /model unavailable/i.test(msg))
-        )
-      update = {
-        status: retry ? 'ready' : 'failed',
-        error: jobError(e),
-        lease: new Date(Date.now() + 60000).toISOString(),
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : ''
+        const retry =
+          item.tries < 3 &&
+          !(
+            /block|duplicate|disabled|version changed|pricing|unsafe|limit|no readable|needs OCR/i.test(
+              msg,
+            ) ||
+            ((item.kind === 'ai' || item.kind === 'extract') && /model unavailable/i.test(msg))
+          )
+        return { status: retry ? 'ready' : 'failed', error: jobError(e) }
       }
-    }
-    const { error } = await store.db
-      .from('jobs')
-      .update(update)
-      .eq('owner', store.o)
-      .eq('key', item.key)
-      .eq('tries', item.tries)
-      .eq('status', 'running')
-    if (error) throw Error('Job update failed')
-    if (update.status === 'failed') {
+    })
+    if (update?.status === 'failed') {
       const failed =
         item.kind === 'extract' && item.payload.telegram
           ? item.payload

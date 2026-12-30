@@ -34,6 +34,7 @@ const aiOptions = [
   ['organize', 'Organize new captures'],
   ['organizeManual', 'Also organize manually written notes'],
   ['wiki', 'Automatic Wiki updates'],
+  ['classify', 'Allow AI to classify historical notes'],
   ['index', 'Semantic indexing'],
   ['ask', 'Ask'],
   ['cards', 'Generate cards'],

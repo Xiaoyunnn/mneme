@@ -1,9 +1,9 @@
 import { X } from 'lucide-react'
-import { Select } from './components/ui/fields'
+import { Checkbox, Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { state as s, api, sync, demo } from './store'
-import { day, allowed } from '../shared/core'
+import { day, allowed, classificationCandidates } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
 export interface Usage {
   server: boolean
@@ -24,6 +24,9 @@ export interface Usage {
     key: string
     status: string
     error?: string | null
+    tries?: number
+    elapsed_ms?: number | null
+    last_step?: string | null
     kind: string
     source?: string
     target?: string
@@ -65,7 +68,9 @@ export function UsagePanel() {
           current && {
             ...current,
             jobs: current.jobs.map((job) =>
-              job.key === key ? { ...job, status: 'ready', error: null } : job,
+              job.key === key
+                ? { ...job, status: 'ready', error: null, tries: 0, elapsed_ms: null }
+                : job,
             ),
           },
       )
@@ -104,6 +109,7 @@ export function UsagePanel() {
           <Budget data={data} />
           <Jobs jobs={data.jobs} load={load} retry={retry} deleteJob={deleteJob} />
           <Activity data={data} />
+          <HistoricalClassification data={data} load={load} />
           {!demo && data.server && s.prefs.ai && s.prefs.index && (
             <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>
           )}
@@ -113,7 +119,67 @@ export function UsagePanel() {
   )
 }
 
+function HistoricalClassification({ data, load }: { data: Usage; load: () => Promise<void> }) {
+  const [includeOtherTypes, include] = useState(false)
+  const [result, report] = useState('')
+  const enabled = data.server && s.prefs.ai && s.prefs.classify
+  const model = data.routes.light
+  async function classify() {
+    report('')
+    const notes = classificationCandidates(s, includeOtherTypes)
+    if (!notes.length) return report('No eligible notes in this selection.')
+    const selection = includeOtherTypes ? 'eligible' : 'eligible Knowledge'
+    const count = notes.length + ' ' + selection + (notes.length === 1 ? ' note' : ' notes')
+    if (demo) return report(`Demo preview · ${count}. No requests sent.`)
+    if (!confirm(
+      `Classify ${count} with ${model}?\n\n` +
+        'Mneme sends titles and text to OpenAI, using excerpts for long notes. ' +
+        'Only the note type can change. Each note may use a paid request plus retries, subject to your AI limits.',
+    )) return
+    const versions = Object.fromEntries(notes.map((n) => [n.id, n.v]))
+    const { queued } = await api<{ queued: number }>('classifyHistorical', {
+      versions,
+      includeOtherTypes,
+    })
+    report(queued
+      ? `${queued} new classification ${queued === 1 ? 'job' : 'jobs'} queued. Check Background jobs for progress.`
+      : 'No new jobs. These versions were already submitted or changed since your last sync.')
+    await load()
+  }
+  return (
+    <section className="stack">
+      <h3>Historical notes</h3>
+      {enabled ? (
+        <>
+          <p className="text-muted">
+            Classify Knowledge notes by purpose. Titles, text, collections and tags stay unchanged.
+          </p>
+          <Checkbox
+            label="Also reclassify other note types"
+            checked={includeOtherTypes}
+            onChange={(value) => {
+              include(value)
+              report('')
+            }}
+          />
+        </>
+      ) : (
+        <p className="text-muted">
+          {data.server
+            ? 'Enable AI and allow historical note classification under Privacy & AI.'
+            : 'Server AI is off.'}
+        </p>
+      )}
+      <AsyncButton onAction={classify} disabled={!enabled}>
+        Classify historical notes
+      </AsyncButton>
+      {result && <p role="status">{result}</p>}
+    </section>
+  )
+}
+
 const labels: Record<string, string> = {
+  classify: 'Classify note type',
   organize: 'Organize note',
   index: 'Semantic indexing',
   cards: 'Generate cards',
@@ -261,6 +327,46 @@ function FailedJobActions({
   )
 }
 
+function JobDetails({ job }: { job: Usage['jobs'][number] }) {
+  const expired = job.error === 'Lease expired'
+  const seconds = job.elapsed_ms == null ? null : Math.floor(job.elapsed_ms / 1000)
+  const duration =
+    seconds == null
+      ? ''
+      : seconds < 1
+        ? '<1s'
+        : seconds < 60
+          ? seconds + 's'
+          : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
+  const timing = [
+    job.tries ? 'Attempt ' + job.tries + ' of 3' : '',
+    duration && (expired || job.status === 'running' ? 'Last update at ' : 'Last run ') + duration,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <>
+      {timing && <p className="text-muted">{timing}</p>}
+      {job.last_step && <p className="text-muted">Last completed step · {job.last_step}</p>}
+      {expired ? (
+        <p>
+          The worker stopped reporting progress.{' '}
+          {job.feature === 'index'
+            ? 'Retry to resume indexing from the last saved passage.'
+            : 'Check whether the work finished before retrying.'}
+        </p>
+      ) : (
+        job.error && (
+          <p className="text-muted">
+            {job.status === 'failed' ? '' : 'Last attempt · '}
+            {job.error}
+          </p>
+        )
+      )}
+    </>
+  )
+}
+
 function Jobs({
   jobs,
   load,
@@ -311,12 +417,7 @@ function Jobs({
                     </span>
                   </div>
                   {title && <p>{title}</p>}
-                  {j.error && (
-                    <p className="text-muted">
-                      {j.status === 'failed' ? '' : 'Last attempt · '}
-                      {j.error}
-                    </p>
-                  )}
+                  <JobDetails job={j} />
                   {j.status === 'failed' && (
                     <FailedJobActions jobKey={j.key} retry={retry} deleteJob={deleteJob} />
                   )}

@@ -16,13 +16,43 @@ test('Mobile navigation stays compact and clear of the Library', async ({ page: 
   for (const width of [320, 390, 800]) {
     await p.setViewportSize({ width, height: 844 })
     await expect(bar).toHaveCSS('height', '60px')
+    await expect(bar.locator('nav a')).toHaveCount(5)
+    await expect(bar.locator('a[href="/settings"] svg.lucide-settings')).toBeInViewport()
+    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await expect(bar.locator('nav a').first()).toHaveCSS('font-size', '9.6px')
     await expect(bar.locator('nav a').first()).toHaveCSS('height', '59px')
     const library = (await p.locator('.library').boundingBox())!
     expect(library.y + library.height).toBe((await bar.boundingBox())!.y)
   }
+  const settings = bar.getByRole('link', { name: 'Settings' })
+  await settings.click()
+  await expect(p).toHaveURL(/\/settings$/)
+  await expect(settings).toHaveAttribute('aria-current', 'page')
+  await expect(p.getByRole('heading', { name: 'Settings' })).toBeVisible()
   await p.setViewportSize({ width: 1440, height: 960 })
   await expect(bar).toBeHidden()
+  await expect(p.locator('aside a[href="/settings"] svg.lucide-settings')).toHaveCount(1)
+})
+test('Only the desktop collection list scrolls inside the sidebar', async ({ page: p }) => {
+  const list = p.locator('aside .folders')
+  await p.setViewportSize({ width: 1280, height: 900 })
+  await list.evaluate((el) => {
+    for (let i = 0; i < 30; i++) el.append(el.firstElementChild!.cloneNode(true))
+  })
+  for (const height of [900, 721, 650, 480]) {
+    await p.setViewportSize({ width: 1280, height })
+    const positions = () => p.locator('aside > :not(.folders)').evaluateAll((items) =>
+      items.map((el) => el.getBoundingClientRect().y),
+    )
+    await list.evaluate((el) => (el.scrollTop = 0))
+    expect(await p.locator('aside').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true)
+    const before = await positions()
+    await list.locator('a').last().scrollIntoViewIfNeeded()
+    expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await positions()).toEqual(before)
+    await expect(p.locator('aside footer a')).toBeInViewport({ ratio: 1 })
+    await expect(list.locator('a').last()).toBeInViewport({ ratio: 0.97 })
+  }
 })
 test('screens', async ({ page: p }) => {
   const snap = async (n: string) => {
@@ -245,7 +275,31 @@ test('Search clicks and shortcuts focus and select the query even inside Library
   await p.setViewportSize({ width: 1440, height: 960 })
   await expect(p.getByText('No matching notes.')).toHaveCSS('text-align', 'center')
 })
+test('Reader breadcrumb uses current collection and title independently of the imported path', async ({ page: p }) => {
+  await p.setViewportSize({ width: 1280, height: 800 })
+  await p.goto('/library')
+  await p.locator('.list strong').filter({ hasText: 'Why volume totals can disagree' }).click()
+  const trail = p.getByRole('navigation', { name: 'Breadcrumb' })
+  const current = trail.locator('[aria-current="page"]')
+  await expect(trail.getByRole('link')).toHaveText('Trading')
+  await expect(current).toHaveText('Why volume totals can disagree')
+  await expect(trail).not.toContainText('Market data')
+  await p.getByLabel('Edit', { exact: true }).click()
+  const title = '市场观察 · ' + 'A long updated title '.repeat(10).trim()
+  await p.getByLabel('Title', { exact: true }).fill(title)
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(current).toHaveText(title)
+  for (const width of [1280, 800, 390, 320]) {
+    await p.setViewportSize({ width, height: 800 })
+    await expect(current).toBeVisible()
+    await expect(current).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await p.locator('.reader > header').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await trail.getByRole('link').click()
+  await expect(p.getByLabel('Filter')).toHaveValue('folder:Trading')
+})
 test('opening and editing notes keeps the Library in the selected collection', async ({ page: p }) => {
+  await p.setViewportSize({ width: 1280, height: 800 })
   await p.locator('.folders a').filter({ hasText: 'Trading' }).click()
   const filter = p.getByLabel('Filter', { exact: true })
   const titles = p.locator('.list strong')
@@ -276,14 +330,29 @@ test('opening and editing notes keeps the Library in the selected collection', a
   await filter.selectOption('All notes')
   await expect(titles).toHaveCount(15)
 })
-test('Inbox has a distinct light theme colour and shares the dark theme colour', async ({ page: p }) => {
+test('Collections share one colour and each note type has its own in both themes', async ({ page: p }) => {
+  await p.setViewportSize({ width: 1280, height: 800 })
   await p.getByLabel('Capture a thought').fill('Inbox test')
   await p.getByLabel('Send').click()
-  const icon = p.locator('.folders .marker').filter({ hasText: /^Inbox$/ }).locator('svg')
-  await p.emulateMedia({ colorScheme: 'light' })
-  await expect(icon).toHaveCSS('color', 'rgb(8, 117, 133)')
-  await p.emulateMedia({ colorScheme: 'dark' })
-  await expect(icon).toHaveCSS('color', 'rgb(148, 222, 203)')
+  await expect(p.locator('.folders .marker').filter({ hasText: /^Inbox$/ })).toBeVisible()
+  await p.goto('/library')
+  const rows = p.locator('.list .note-type')
+  await expect(rows).toHaveCount(16)
+  const types = await p.locator('optgroup[label="Note types"] option').allTextContents()
+  await rows.evaluateAll((items, types) => {
+    types.forEach((type, i) => items[i].setAttribute('data-type', type))
+  }, types)
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await p.emulateMedia({ colorScheme })
+    const primary = colorScheme === 'light' ? 'rgb(19, 88, 82)' : 'rgb(148, 222, 203)'
+    const markers = p.locator('.marker, .marker svg')
+    await expect.poll(() => markers.evaluateAll((items) =>
+      [...new Set(items.map((el) => getComputedStyle(el).color))],
+    )).toEqual([primary])
+    const colors = await rows.evaluateAll((items) => items.map((el) => getComputedStyle(el).color))
+    expect(new Set(colors).size).toBe(types.length)
+    expect(colors).not.toContain(primary)
+  }
 })
 test('sidebar collection icons stay on the first line of a wrapped title', async ({ page: p }) => {
   const title = 'Research notes and reference material'
@@ -326,6 +395,7 @@ test('deleting a collection requires confirmation and permanently removes its no
   await expect(p).toHaveURL(/folder=Markets/)
   await p.reload()
   await expect(folders).toHaveText(['Engineering', 'Ideas', 'Markets', 'Personal'])
+  await expect(p.locator('.breadcrumb a')).toHaveText('Markets')
   await expect(p.locator('optgroup[label="Collections"] option')).toHaveText([
     'Engineering', 'Ideas', 'Inbox', 'Markets', 'Personal',
   ])
@@ -347,8 +417,7 @@ test('deleting a collection requires confirmation and permanently removes its no
   await expect(p.getByRole('option', { name: 'Markets' })).toHaveCount(0)
   await p.getByLabel('Filter').selectOption('Inbox')
   await expect(p.locator('.list strong')).toHaveCount(0)
-  await p.getByLabel('Filter').selectOption('Trash')
-  await expect(p.locator('.list strong')).toHaveCount(0)
+  await expect(p.getByLabel('Filter').locator('option').filter({ hasText: /^Trash$/ })).toHaveCount(0)
   await p.getByLabel('Filter').selectOption('All notes')
   await p.getByLabel('Search notes').fill('Why volume totals can disagree')
   await expect(p.locator('.list strong')).toHaveCount(0)
@@ -369,8 +438,7 @@ test('a confirmed note deletion removes the note and cards without a Trash copy'
   await expect(target).toHaveCount(0)
   await p.reload()
   await expect(p.locator('.list strong')).toHaveCount(14)
-  await p.getByLabel('Filter').selectOption('Trash')
-  await expect(p.locator('.list strong')).toHaveCount(0)
+  await expect(p.getByLabel('Filter').locator('option').filter({ hasText: /^Trash$/ })).toHaveCount(0)
   await p.goto('/')
   await expect(p.getByText('3 cards ready')).toBeVisible()
 })
@@ -610,6 +678,72 @@ test('Collection picker filters, accepts new names and supports keyboard selecti
   await expect(list).toBeHidden()
   await expect(p.getByRole('combobox', { name: 'Type', exact: true })).toBeFocused()
 })
+test('Library groups selectable collections under a small muted heading', async ({ page: p }) => {
+  await p.goto('/library')
+  const filter = p.getByLabel('Filter')
+  await expect(filter.locator('optgroup')).toHaveCount(2)
+  await expect(filter.locator('optgroup').first()).toHaveAttribute('label', 'Collections')
+  await expect(filter.locator('optgroup').last()).toHaveAttribute('label', 'Note types')
+  const group = filter.locator('optgroup[label="Collections"]')
+  const option = group.locator('option[value="folder:Engineering"]')
+  await expect(group).toHaveCSS('color', 'rgb(88, 109, 107)')
+  await expect(group).toHaveCSS('font-size', '12.48px')
+  await expect(option).toHaveCSS('font-size', '16px')
+  await expect(option).toHaveCSS('color', 'rgb(25, 47, 49)')
+  if (await p.evaluate(() => CSS.supports('appearance: base-select'))) {
+    await filter.click()
+    await option.click()
+    await expect(filter).toHaveValue('folder:Engineering')
+    await filter.click()
+    await p.keyboard.press('ArrowDown')
+    await p.keyboard.press('Enter')
+    await expect(filter).toHaveValue('folder:Ideas')
+    await filter.selectOption('folder:Trading')
+  } else {
+    await filter.selectOption('folder:Trading')
+  }
+  await expect(p.locator('.list strong')).toHaveCount(6)
+  await filter.selectOption('Archived')
+  await expect(filter).toHaveValue('Archived')
+})
+test('Library note type badges follow edits and filtering', async ({ page: p }) => {
+  await p.setViewportSize({ width: 1280, height: 800 })
+  await p.goto('/library')
+  const row = p.locator('.list .note-info').first()
+  const tag = row.locator('.marker + .note-type')
+  await expect(tag).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(tag.locator('svg')).toHaveClass(/lucide-book-open/)
+  await expect(p.locator('.list .marker .lucide-folder')).toHaveCount(15)
+  for (const width of [1280, 390, 320]) {
+    await p.setViewportSize({ width, height: 800 })
+    const collection = (await row.locator('.marker').boundingBox())!
+    const type = (await tag.boundingBox())!
+    const date = (await row.locator('time').boundingBox())!
+    expect(collection.x + collection.width).toBeLessThan(type.x)
+    expect(type.x + type.width).toBeLessThan(date.x)
+    expect(Math.abs(type.y + type.height / 2 - collection.y - collection.height / 2)).toBeLessThan(1)
+    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await p.setViewportSize({ width: 1280, height: 800 })
+  const badge = p.locator('.reader article .note-type')
+  await expect(badge).toHaveCount(0)
+  await expect(tag).toHaveText('Knowledge')
+  const color = await tag.evaluate((el) => getComputedStyle(el).color)
+  await p.getByLabel('Edit', { exact: true }).click()
+  await p.getByRole('combobox', { name: 'Type', exact: true }).selectOption('Decision')
+  await p.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(tag).toHaveText('Decision')
+  await expect(tag).not.toHaveCSS('color', color)
+  await p.getByLabel('Filter').selectOption('Decision')
+  await expect(p.locator('.list .note-type')).toHaveText(['Decision'])
+  await expect(tag.locator('svg')).toHaveClass(/lucide-circle-check/)
+  await expect(tag.locator('svg')).toHaveCSS('width', '16px')
+  await p.locator('.list strong').click()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await expect(p.locator('.reader article > h1:first-child')).toBeVisible()
+  await expect(badge).toHaveCount(0)
+  expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
 test('select menus keep the editor styling and native controls', async ({ page: p }) => {
   await p.goto('/library/new')
   const supportsPicker = await p.evaluate(() => CSS.supports('appearance: base-select'))
@@ -823,6 +957,8 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   await p.goto('/settings')
   const usage = p.getByRole('region', { name: 'AI usage' })
   await expect(usage).toContainText('Sample data')
+  await expect(usage).toContainText('Indexed 7 of 12 passages')
+  await expect(usage).toContainText('Attempt 1 of 3 · Last update at 32s')
   await expect(usage).toContainText('Telegram review delivery')
   await expect(usage.getByText('Failed', { exact: true })).toBeVisible()
   await expect(usage).toContainText('Telegram sendMessage 400 · Bad Request: chat not found')

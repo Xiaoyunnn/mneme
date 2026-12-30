@@ -500,6 +500,7 @@ function Evidence({ n }: { n: Note }) {
     </>
   )
 }
+
 const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
   const withCollection = useCollectionPath()
   const loc = useLocation(),
@@ -515,10 +516,14 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
           <ArrowLeft />
           {back && 'Back'}
         </Link>
-        <Folder />
-        <Link to={'/library?folder=' + encodeURIComponent(n.folder)}>{n.folder}</Link>
-        <ChevronRight />
-        <span>{n.path.split('/').slice(-2, -1)[0] || n.type}</span>
+        <div className="breadcrumb" role="navigation" aria-label="Breadcrumb">
+          <Folder aria-hidden="true" />
+          <Link to={'/library?folder=' + encodeURIComponent(n.folder)} title={n.folder}>
+            {n.folder}
+          </Link>
+          <ChevronRight aria-hidden="true" />
+          <span aria-current="page" title={title(n)}>{title(n)}</span>
+        </div>
         <Pin n={n} />
         <NoteActions note={n} label="More" />
         <Link className="soft" to={'/ask?note=' + n.id}>
@@ -670,12 +675,10 @@ export default function Library() {
       if (folder && folder !== n.folder) return false
       if (tag && !n.tags.includes(tag)) return false
       const visible =
-        category === 'Trash'
-          ? n.status === 'trash'
-          : category === 'Archived'
-            ? n.status === 'archived'
-            : active(n) &&
-              (category === 'All notes' || category === n.type || (category === 'Bookmarks' && n.pin))
+        category === 'Archived'
+          ? n.status === 'archived'
+          : active(n) &&
+            (category === 'All notes' || category === n.type || (category === 'Bookmarks' && n.pin))
       return visible && (!term || hits?.has(n.id) || normalize(searchText(n)).includes(term))
     })
     return reverse ? filtered.reverse() : filtered
@@ -726,7 +729,7 @@ export default function Library() {
                 }
               }}
             >
-              {['All notes', 'Bookmarks', ...kinds, 'Archived', 'Trash'].map((k) => (
+              {['All notes', 'Bookmarks', 'Archived'].map((k) => (
                 <option key={k}>{k}</option>
               ))}
               <optgroup label="Collections">
@@ -734,6 +737,11 @@ export default function Library() {
                   <option key={f} value={'folder:' + f}>
                     {f}
                   </option>
+                ))}
+              </optgroup>
+              <optgroup label="Note types">
+                {kinds.map((type) => (
+                  <option key={type}>{type}</option>
                 ))}
               </optgroup>
             </select>

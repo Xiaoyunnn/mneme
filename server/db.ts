@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
-import { allowed, empty, searchText, type State, type Note, type Op, apply, uid } from '../shared/core'
+import { allowed, classificationCandidates, empty, searchText, type State, type Note, type Op, apply, uid } from '../shared/core'
 export const env = process.env
 export const zone = env.APP_TIMEZONE || 'Asia/Singapore'
 export const hash = (s: string | Buffer) => createHash('sha256').update(s).digest('hex')
@@ -52,7 +52,7 @@ export function connection() {
 }
 export type Store = ReturnType<typeof connection>
 export type Work = { key: string; kind: string; payload: unknown }
-export const tasks = ['organize', 'wiki', 'cards', 'index', 'ask', 'feedback', 'vision', 'ocr'] as const
+export const tasks = ['organize', 'classify', 'wiki', 'cards', 'index', 'ask', 'feedback', 'vision', 'ocr'] as const
 export type Feature = (typeof tasks)[number]
 export const enabled = (s: State, f: Feature) =>
   env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY && s.prefs.ai && !!s.prefs[f]
@@ -87,6 +87,25 @@ export async function enqueue(store: Store, work: Work) {
     .from('jobs')
     .upsert({ ...work, owner: store.o }, { onConflict: 'owner,key', ignoreDuplicates: true })
   if (error) throw Error('Queue unavailable')
+}
+// One database request and one worker wake for the whole confirmed selection.
+// A repeated click cannot enqueue the same version twice.
+export async function queueClassification(
+  store: Store,
+  s: State,
+  versions: Record<string, number>,
+  includeOtherTypes: boolean,
+) {
+  if (!enabled(s, 'classify')) throw Error('AI disabled')
+  const rows = classificationCandidates(s, includeOtherTypes)
+    .filter((n) => versions[n.id] === n.v)
+    .map((n) => ({ owner: store.o, ...job(s, 'classify', [n]) }))
+  if (!rows.length) return 0
+  const { error, count } = await store.db
+    .from('jobs')
+    .upsert(rows, { onConflict: 'owner,key', ignoreDuplicates: true, count: 'exact' })
+  if (error || count === null) throw Error('Queue unavailable')
+  return count
 }
 export async function files(store: Store, id: string) {
   const { data, error } = await store.db.storage.from('attachments').download(store.o + '/' + id)

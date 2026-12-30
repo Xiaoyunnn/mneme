@@ -101,6 +101,7 @@ export const settings = z.object({
   blocked: labels,
   ai: flag,
   organize: flag,
+  classify: flag.optional(),
   webExtract: flag.optional(),
   pdfExtract: flag.optional(),
   vision: flag.optional(),
@@ -219,6 +220,7 @@ export const operation = z.discriminatedUnion('op', [
     })
     // A new editor note needs both fields. Captures and imports supply their own source.
     .refine((a) => a.v !== 0 || !!a.source || hasNoteContent(a.data), 'Enter a title and body.'),
+  z.object({ op: z.literal('setType'), id, v: num, type: z.enum(kinds) }),
   z.object({ op: z.literal('status'), id, v: num, status: noteSchema.shape.status }),
   z.object({ op: z.literal('delete'), id, v: num }),
   z.object({
@@ -280,6 +282,11 @@ export const allowed = (s: State, n?: Note): n is Note =>
       (active(source) || (source.merged === n.id && source.status === 'archived'))
     )
   })
+export function classificationCandidates(s: State, includeOtherTypes: boolean) {
+  return s.notes.filter((n) =>
+    (includeOtherTypes || n.type === 'Knowledge') && allowed(s, n) && hasNoteContent(n),
+  )
+}
 export const older = (s: State, now = Date.now()) =>
   s.notes.filter((n) => allowed(s, n) && now - n.created >= 86400000)
 export function randomNote(s: State, now = Date.now(), last = s.last) {
@@ -517,6 +524,20 @@ export function apply(
       }
       break
     }
+    case 'setType': {
+      check(n && n.v === a.v)
+      if (n.type === a.type) break
+      revise(n, { ...n, type: a.type }, author, now)
+      // The evidence hasn't changed. Preserve existing matches and review progress.
+      for (const card of s.cards)
+        for (const ref of card.sources)
+          if (ref.id === n.id && ref.v === a.v) ref.v = n.v
+      for (const pair of s.suggestions) {
+        if (pair.a === n.id && pair.av === a.v) pair.av = n.v
+        if (pair.b === n.id && pair.bv === a.v) pair.bv = n.v
+      }
+      break
+    }
     case 'collection': {
       const { from, to } = a
       const problem = collectionProblem(s, from, to)
@@ -608,6 +629,7 @@ export function apply(
         [
           'ai',
           'organize',
+          'classify',
           'index',
           'wiki',
           'cards',
