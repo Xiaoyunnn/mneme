@@ -609,7 +609,7 @@ select option:enabled:is(:hover, :focus) {
 }
 aside footer {
   display: block;
-  padding: 25px 10px 0;
+  padding: 10px 10px 0;
   font-size: 0.9rem;
 }
 aside footer :is(a, button),
@@ -1516,9 +1516,6 @@ form:not(.capture, .stack) {
   aside hr,
   aside footer hr {
     margin-block: 8px;
-  }
-  aside footer {
-    padding-top: 6px;
   }
   aside nav {
     gap: 0;
