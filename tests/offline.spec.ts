@@ -440,6 +440,40 @@ test.describe('Reader organization', () => {
     expect(s.notes[1].status).toBe('archived')
   })
 
+  test('Organize waits for the merged note to sync', async ({ page: p }: { page: Page }) => {
+    await signedIn(p, uid())
+    let s = seed()
+    const [n, other] = s.notes
+    other.body = n.body
+    s.prefs.ai = s.prefs.organize = true
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const requested: number[] = []
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'generate') {
+        requested.push(s.notes.find((m: Note) => m.id === data.ids[0])!.v)
+        return route.fulfill({ json: true })
+      }
+      if (data) {
+        await pending
+        s = apply(s, data)
+      }
+      return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+    })
+    await p.goto('http://127.0.0.1:5175/library/' + n.id)
+    await p.getByRole('button', { name: 'Merge', exact: true }).click()
+    await p.getByRole('button', { name: 'Confirm merge' }).click()
+    await p.getByLabel('More', { exact: true }).click()
+    const organize = p.getByRole('button', { name: 'Organize with AI' })
+    await expect(organize).toBeDisabled()
+    await expect(organize).toHaveAccessibleDescription(/Waiting for this note to sync/)
+    release()
+    await expect(organize).toBeEnabled()
+    await organize.click()
+    await expect.poll(() => requested).toEqual([n.v + 1])
+  })
+
   test('the menu explains each restriction and only queues eligible notes', async ({ page: p }: { page: Page }) => {
     await signedIn(p, uid())
     const s = seed()

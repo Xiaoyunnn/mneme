@@ -91,7 +91,7 @@ export function meter(
   s: State,
   rev: number,
   provider: Provider = openAI,
-  indexTarget?: IndexTarget,
+  checks: { indexTarget?: IndexTarget; organization?: (latest: State, revision: number) => void } = {},
 ) {
   let snapshot = { s, rev }
   return async function run<T>(
@@ -139,14 +139,16 @@ export function meter(
     const textBytes = Buffer.byteLength(serial) - (image ? 4 * Math.ceil(image.bytes.length / 3) : 0)
     if (textBytes > 28500 || (typeof content === 'string' && Buffer.byteLength(content) > 8000))
       throw Error('Context limit')
-    // Only background passage embeddings depend on a single note. Search
-    // embeddings and other requests still require the original vault snapshot.
-    const target = embedding && feature === 'index' ? indexTarget : undefined
+    // Only scoped worker requests can revalidate their inputs across revisions.
+    // Search embeddings and other requests still require the original snapshot.
+    const target = embedding && feature === 'index' ? checks.indexTarget : undefined
+    const organization = feature === 'organize' ? checks.organization : undefined
     async function guard() {
       const latest = await store.read(snapshot)
       if (target) checkIndexTarget(latest.s, target, s.epoch)
-      else if (latest.rev !== rev || !enabled(latest.s, feature))
+      else if (!enabled(latest.s, feature) || (latest.rev !== rev && !organization))
         throw Error('Permissions or version changed')
+      else if (latest.rev !== snapshot.rev) organization?.(latest.s, latest.rev)
       snapshot = latest
       return latest.rev
     }
@@ -200,8 +202,8 @@ export function meter(
         if (status === 'pending') return { k, key, status }
         if (status === 'duplicate' && (target || feature === 'organize')) return { k, key, status }
         // A stale revision returns disabled before reserve creates a ledger row.
-        // Retry only when a new snapshot still permits this exact passage.
-        if (target && status === 'disabled') {
+        // Retry only when a new snapshot still permits this exact request.
+        if ((target || organization) && status === 'disabled') {
           const latest = await guard()
           if (latest !== expected) {
             expected = latest
@@ -210,7 +212,9 @@ export function meter(
         }
         throw Error(status + ' · see AI usage')
       }
-      throw Error('Library changed during indexing')
+      throw Error(
+        organization ? 'Library changed during organization' : 'Library changed during indexing',
+      )
     }
     const retries = Math.max(0, Math.min(2, Number(env.AI_MAX_RETRIES ?? 2)))
     for (let attempt = 0; attempt <= retries; attempt++) {

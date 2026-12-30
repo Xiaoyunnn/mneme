@@ -958,6 +958,156 @@ function wikiFixture() {
   return { s, source, organized, create, task }
 }
 
+function mergedOrganization() {
+  const { s, source, organized } = wikiFixture()
+  const extra = uid()
+  const both = dispatch(s, { op: 'save', id: extra, v: 0, data: draft('过期后重新加载。') })
+  const merged = dispatch(both, {
+    op: 'relate',
+    action: 'merge',
+    id: source.id,
+    v: source.v,
+    target: extra,
+    tv: 1,
+  })
+  const n = note(merged, source.id)!
+  const task = job(merged, 'organize', [n]).payload as AIJob
+  return { merged, n, extra, task, output: { ...organized, markdown: n.body } }
+}
+
+test('Organize preserves a merge and concurrent saves with a single paid request', async () => {
+  const { merged, n, extra, task, output } = mergedOrganization()
+  const f = fixture(merged)
+  const id = uid()
+  let calls = 0
+  await processAI(
+    f.store,
+    task,
+    async (body, embedding) => {
+      calls++
+      assert.match(JSON.stringify(body), /过期后重新加载/)
+      const { s, rev } = await f.store.read()
+      assert(await f.store.commit(rev, dispatch(s, { op: 'save', id, v: 0, data: draft('Other note') })))
+      return provider(output)(body, embedding)
+    },
+    async (step) => {
+      if (step !== 'Prepared note changes') return
+      const { s, rev } = await f.store.read()
+      assert(await f.store.commit(rev, dispatch(s, { op: 'pin', id: n.id, value: true })))
+    },
+  )
+  const saved = note(f.state, n.id)!
+  assert.equal(saved.v, n.v + 1)
+  assert.equal(saved.title, output.title)
+  assert(saved.pin)
+  assert.deepEqual(saved.captures, n.captures)
+  assert.equal(note(f.state, extra)?.status, 'archived')
+  assert.equal(note(f.state, id)?.body, 'Other note')
+  assert.equal(calls, 1)
+  assert.equal(f.settled, 1)
+  assert.deepEqual(
+    f.work.map((w) => (w.payload as AIJob).f),
+    ['wiki'],
+  )
+})
+
+test('Organize rechecks a changed reservation before sending a merged note', async () => {
+  const { merged, n, task, output } = mergedOrganization()
+  const f = fixture(merged)
+  const versions: number[] = []
+  const store = {
+    ...f.store,
+    rpc: async (fn: string, args: { expected: number }) => {
+      if (fn === 'reserve') {
+        versions.push(args.expected)
+        if (versions.length === 1) {
+          assert(await f.store.commit(1, dispatch(merged, { op: 'pin', id: n.id, value: true })))
+          return 'disabled'
+        }
+      }
+      return f.store.rpc(fn, args)
+    },
+  } as unknown as Store
+  await processAI(store, task, provider(output))
+  assert.deepEqual(versions, [1, 2])
+  assert.equal(f.settled, 1)
+  assert(note(f.state, n.id)?.pin)
+})
+
+test('Organize rejects edited targets and changed or restricted evidence before saving', async () => {
+  for (const change of ['edit', 'source', 'candidate', 'label', 'epoch', 'deleted']) {
+    const { merged, n, extra, task, output } = mergedOrganization()
+    const id = uid()
+    const candidate = draft('缓存策略', change === 'candidate' ? 'Wiki' : 'Examples')
+    candidate.title = '缓存'
+    const initial = dispatch(merged, { op: 'save', id, v: 0, data: candidate })
+    const f = fixture(initial)
+    await assert.rejects(
+      processAI(f.store, task, async (body, embedding) => {
+        const { s, rev } = await f.store.read()
+        if (change === 'edit')
+          assert(
+            await f.store.commit(
+              rev,
+              dispatch(s, {
+                op: 'save',
+                id: n.id,
+                v: n.v,
+                data: { ...n, body: 'Manual edit' },
+              }),
+            ),
+          )
+        else {
+          if (change === 'source') note(s, extra)!.allow = false
+          if (change === 'label') note(s, id)!.tags.push('private')
+          if (change === 'candidate') {
+            assert.match(JSON.stringify(body), /缓存策略/)
+            note(s, id)!.v++
+          }
+          if (change === 'epoch') s.epoch++
+          if (change === 'deleted') s.notes = s.notes.filter((m) => m.id !== n.id)
+          assert(await f.store.commit(rev, s))
+        }
+        return provider(output)(body, embedding)
+      }),
+      /version changed/i,
+    )
+    assert.equal(f.settled, 1)
+    assert.equal(f.work.length, 0)
+    assert.notEqual(note(f.state, n.id)?.author, 'AI')
+  }
+})
+
+test('Organize stops when a merged source is restricted before dispatch or during the final save', async () => {
+  for (const step of ['Checked note permissions', 'Prepared note changes']) {
+    const { merged, n, extra, task, output } = mergedOrganization()
+    const f = fixture(merged)
+    await assert.rejects(
+      processAI(f.store, task, provider(output), async (current) => {
+        if (current !== step) return
+        const { s, rev } = await f.store.read()
+        const source = note(s, extra)!
+        assert(
+          await f.store.commit(
+            rev,
+            dispatch(s, {
+              op: 'save',
+              id: extra,
+              v: source.v,
+              data: { ...source, allow: false },
+            }),
+          ),
+        )
+      }),
+      /Permissions or version changed/,
+    )
+    assert.equal(f.reservations.length, step === 'Checked note permissions' ? 0 : 1)
+    assert.equal(f.settled, f.reservations.length)
+    assert.deepEqual(note(f.state, n.id), n)
+    assert.equal(f.work.length, 0)
+  }
+})
+
 function competingOrganization(status: string, ageMs: number = 0) {
   const { s, organized, task } = wikiFixture()
   const { store } = fixture(s)

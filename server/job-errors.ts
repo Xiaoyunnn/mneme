@@ -22,6 +22,7 @@ const localErrors = new Set([
   'Indexed note version changed',
   'Indexed note was deleted',
   'Library changed during indexing',
+  'Library changed during organization',
   'Version changed',
   'Changed before delivery',
   'Conflict',

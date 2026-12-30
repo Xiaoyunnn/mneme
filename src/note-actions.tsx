@@ -2,7 +2,7 @@ import { useId, useSyncExternalStore } from 'react'
 import { AsyncButton } from './async-button'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { noteRestriction, type Note } from '../shared/core'
-import { state as s, send, api, sync, notify, subscribe, aiRestriction } from './store'
+import { state as s, send, api, sync, notify, subscribe, aiRestriction, queue, conflicts } from './store'
 import { Modal, title, url } from './ui'
 
 // Carry the active collection between Library views without copying transient
@@ -20,6 +20,11 @@ function organizeReason(n: Note) {
   if (restriction) return restriction
   if (!s.prefs.ai) return 'Turn on “Enable AI” in Settings → Privacy & AI.'
   if (!s.prefs.organize) return 'Turn on “Organize new captures” in Settings → Privacy & AI.'
+  // The server queues its saved version, which can still predate a local merge.
+  if (conflicts.some(({ action }) => 'id' in action && action.id === n.id))
+    return 'Resolve the sync conflict for this note before organizing it.'
+  if (queue.some(({ action }) => 'id' in action && action.id === n.id))
+    return 'Waiting for this note to sync before organizing it.'
   return aiRestriction
 }
 

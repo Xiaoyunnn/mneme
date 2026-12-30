@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
   type Extract,
   allowed,
+  evidenceIndex,
   inCollection,
   uid,
   normalize,
@@ -221,7 +222,7 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
     'AI',
   )
 }
-export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
+function organizationRequest(s: State, n: Note, hits: Hit[]) {
   if (!allowed(s, n) || !enabled(s, 'organize')) throw Error('Restricted')
   const lookup = linkIndex(s)
   const evidence = cleanLinks(n.body, lookup)
@@ -233,21 +234,60 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
     const target = note(s, h.id)!
     return maintain && isWiki(target) ? { ...h, wikiTitle: target.title } : h
   })
-  const labels = []
+  const labelSources: Note[] = []
   for (const other of s.notes) {
-    if (allowed(s, other)) labels.push([other.folder, other.tags])
-    if (labels.length === 30) break
+    if (allowed(s, other)) labelSources.push(other)
+    if (labelSources.length === 30) break
   }
-  const out = await run(
-    'organize',
-    {
-      title: n.title,
-      body: evidence,
-      candidates,
-      labels,
-    },
-    organized,
-  )
+  const labels = labelSources.map((other) => [other.folder, other.tags])
+  return {
+    original: s,
+    lookup,
+    labelSources,
+    input: { title: n.title, body: evidence, candidates, labels },
+  }
+}
+type OrganizationRequest = ReturnType<typeof organizationRequest>
+
+// A library revision can also be a review, a pin or a background suggestion.
+// Recheck every source used by this request, including inherited merge permissions.
+function checkOrganization(s: State, original: State, n: Note, request?: OrganizationRequest) {
+  const index = evidenceIndex(s)
+  const current = index.notes.get(n.id)
+  if (s.epoch !== original.epoch || !enabled(s, 'organize') || !allowed(s, current, index))
+    throw Error('Permissions or version changed')
+  if (current.v !== n.v) throw Error('Version changed')
+  if (!request) return
+  for (const { id } of request.input.candidates) {
+    const candidate = index.notes.get(id)
+    if (!allowed(s, candidate, index) || candidate.v !== note(original, id)?.v)
+      throw Error('Permissions or version changed')
+  }
+  for (const source of request.labelSources) {
+    const latest = index.notes.get(source.id)
+    if (
+      !allowed(s, latest, index) ||
+      latest.folder !== source.folder ||
+      JSON.stringify(latest.tags) !== JSON.stringify(source.tags)
+    )
+      throw Error('Permissions or version changed')
+  }
+}
+
+export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
+  const request = organizationRequest(s, n, hits)
+  const out = await run('organize', request.input, organized)
+  return applyOrganization(s, n, request, out, work)
+}
+
+function applyOrganization(
+  s: State,
+  n: Note,
+  request: OrganizationRequest,
+  out: z.infer<typeof organized>,
+  work: Work[],
+) {
+  const { body: evidence, candidates } = request.input
   if (
     !out.markdown.trim() ||
     !out.title.trim() ||
@@ -259,7 +299,7 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   const organizedBody = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
     .filter(Boolean)
     .join('\n\n')
-  const body = cleanLinks(organizedBody, lookup)
+  const body = cleanLinks(organizedBody, s === request.original ? request.lookup : linkIndex(s))
   if (!body.trim()) throw Error('Missing evidence')
   const next = change(
     s,
@@ -285,7 +325,7 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   )
   const m = note(next, n.id)!
   if (!allowed(next, m)) return next
-  const update = maintain && m.type !== 'Open question'
+  const update = wikiEnabled(s, n) && m.type !== 'Open question'
   const exact = update ? wikiMatch(next, m.title) : []
   const targets = new Set<string>()
   if (exact.length === 1 && allowed(next, exact[0])) targets.add(exact[0].id)
@@ -477,7 +517,10 @@ export async function processAI(
   )
     return
   const n = notes[0]
-  const run = meter(store, s, rev, provider, p.f === 'index' ? n : undefined)
+  const run = meter(store, s, rev, provider, {
+    indexTarget: p.f === 'index' ? n : undefined,
+    organization: p.f === 'organize' ? (latest) => checkOrganization(latest, s, n) : undefined,
+  })
   const work: Work[] = []
   if (!p.cursor && !p.digest) await checkpoint?.('Checked note permissions')
   if (p.f === 'wiki') {
@@ -536,18 +579,33 @@ export async function processAI(
       }
     }
   }
-  const next =
-    p.f === 'cards'
-      ? await generate(s, notes, p.advanced, run)
-      : await organize(
-          s,
-          evidence,
-          await search(store, s, run, evidence.body.slice(0, 500), true),
-          work,
-          run,
-        )
-  if (p.f === 'organize' && p.notifyCapture)
-    work.push(...completion(next, note(next, n.id)!, 'organized', work))
+  if (p.f === 'organize') {
+    const hits = await search(store, s, run, evidence.body.slice(0, 500), true)
+    const request = organizationRequest(s, evidence, hits)
+    let base = { s, rev }
+    const organization = (latest: State, revision: number) => {
+      checkOrganization(latest, s, n, request)
+      base = { s: latest, rev: revision }
+    }
+    const send = meter(store, s, rev, provider, { organization })
+    const out = await send('organize', request.input, organized)
+    // Retry only the version-checked save. Never rerun the model or carry
+    // follow-up jobs from a rejected write into a newer library snapshot.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) {
+        const latest = await store.read()
+        organization(latest.s, latest.rev)
+      }
+      const jobs: Work[] = []
+      const next = applyOrganization(base.s, note(base.s, n.id)!, request, out, jobs)
+      if (p.notifyCapture) jobs.push(...completion(next, note(next, n.id)!, 'organized', jobs))
+      if (!attempt) await checkpoint?.('Prepared note changes')
+      if (await store.commit(base.rev, next, jobs)) return
+    }
+    throw Error('Version changed')
+  }
+  if (p.f !== 'cards') throw Error('Restricted')
+  const next = await generate(s, notes, p.advanced, run)
   await checkpoint?.('Prepared note changes')
   if (!enabled(next, p.f) || !(await store.commit(rev, next, work))) throw Error('Version changed')
 }
