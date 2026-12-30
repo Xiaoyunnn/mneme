@@ -3,7 +3,7 @@ import { Checkbox, Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
 import { Loading } from './components/ui/loading'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { state as s, api, sync, demo } from './store'
+import { state as s, api, sync, demo, zone } from './store'
 import { type Note, day, allowed, classificationCandidates } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
 export interface Usage {
@@ -39,6 +39,7 @@ export interface Usage {
 }
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
+    [refreshed, setRefreshed] = useState<Date>(),
     [error, report] = useState('')
   const loading = !data && !error
   const pending = useRef(false)
@@ -52,6 +53,7 @@ export function UsagePanel() {
     await request
       .then((result: Usage) => {
         set(result)
+        setRefreshed(new Date())
         report('')
       })
       .catch((e: unknown) => report(e instanceof Error ? e.message : 'Usage unavailable.'))
@@ -104,6 +106,11 @@ export function UsagePanel() {
     <section className="stack usage" aria-label="AI usage">
       <header>
         <h2>AI usage</h2>
+        {refreshed && (
+          <time dateTime={refreshed.toISOString()}>
+            Last refreshed {refreshed.toLocaleTimeString('en-GB', { timeZone: zone })}
+          </time>
+        )}
         <AsyncButton className="soft" disabled={loading} onAction={load}>
           Refresh
         </AsyncButton>

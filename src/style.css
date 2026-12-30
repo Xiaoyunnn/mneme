@@ -1839,6 +1839,16 @@ form:not(.capture, .stack) {
 .usage h2 {
   margin-top: 0;
 }
+.usage > header time {
+  margin-left: auto;
+  text-align: right;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-wrap: balance;
+}
+.usage > header :is(h2, button) {
+  flex-shrink: 0;
+}
 .usage h3 {
   font:
     1.125rem Lora,
