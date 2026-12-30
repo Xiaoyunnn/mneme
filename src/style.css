@@ -612,17 +612,22 @@ aside footer {
   padding: 10px 10px 0;
   font-size: 0.9rem;
 }
-aside footer :is(a, button),
+aside footer a,
 .rediscover h2 a,
 .reader details :is(summary, a) {
   margin-inline: calc(-1 * var(--hover-padding));
 }
 aside footer button {
+  margin-inline: auto;
+  min-height: 32px;
   font-size: 0.84rem;
   font-weight: 400;
 }
 aside footer hr {
-  margin: 10px 0 20px;
+  margin: 4px 0 12px;
+}
+aside footer a strong {
+  color: light-dark(#50595b, #c5cecd);
 }
 aside footer a svg {
   margin-left: auto;
@@ -1623,14 +1628,13 @@ form:not(.capture, .stack) {
     padding-block: 10px;
   }
   aside .search,
-  aside hr,
-  aside footer hr {
+  aside hr {
     margin-block: 8px;
   }
   aside nav {
     gap: 0;
   }
-  aside :is(nav a, header button, footer button) {
+  aside :is(nav a, header button) {
     min-height: 34px;
   }
 }
