@@ -5,7 +5,7 @@ export default async function background(req: Request) {
   if (!authorized(req)) return new Response(null, { status: 403 })
   try {
     const store = connection()
-    await store.read()
+    await store.revision()
     await drain(store)
   } catch {
     return new Response(null, { status: 503 })

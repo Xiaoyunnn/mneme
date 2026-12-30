@@ -318,6 +318,7 @@ export async function indexNote(
   epoch: number,
   cursor?: IndexCursor,
   saved?: (cursor: IndexCursor, total: number) => Promise<void>,
+  pending = new Map<string, Promise<void>>(),
 ) {
   const model = routes.embed,
     owner = store.o
@@ -327,9 +328,8 @@ export async function indexNote(
   const start = cursor?.model === model ? cursor.next : 0
   const end = Math.min(parts.length, start + 3)
   let primary = ''
-  for (let part = start; part < end; part++) {
-    const text = parts[part],
-      digest = hash(text)
+  async function savePart(part: number, digest: string) {
+    const text = parts[part]
     const embedding =
       (await cachedEmbedding(store, model, digest)) ||
       JSON.stringify(await run('index', text, vector, model, true))
@@ -346,6 +346,20 @@ export async function indexNote(
     if (error) {
       checkIndexTarget((await store.read()).s, n, epoch)
       throw Error('Database unavailable')
+    }
+  }
+  for (let part = start; part < end; part++) {
+    const digest = hash(parts[part])
+    // Two notes can share a passage. Wait for the other save before looking
+    // in chunks. A failed sibling must not decide this note's permissions.
+    const previous = pending.get(digest)
+    if (previous) await previous.catch(() => {})
+    const saving = savePart(part, digest)
+    pending.set(digest, saving)
+    try {
+      await saving
+    } finally {
+      pending.delete(digest)
     }
     await saved?.({ model, next: part + 1 }, parts.length)
   }
@@ -433,6 +447,7 @@ export async function processAI(
   p: AIJob,
   provider?: Provider,
   checkpoint?: Checkpoint,
+  pending?: Map<string, Promise<void>>,
 ): Promise<AIJob | undefined> {
   const { s, rev } = await store.read()
   const notes = p.ids.map((id: string) => note(s, id)!)
@@ -477,6 +492,7 @@ export async function processAI(
       async (cursor: IndexCursor, total: number) => {
         await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', { ...p, cursor })
       },
+      pending,
     )
     if (typeof vec !== 'string') return { ...p, cursor: vec }
     if (vec) await suggestRelated(store, n, p.epoch, vec)

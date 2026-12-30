@@ -6,29 +6,38 @@ import { completion, processExtraction, type Extraction } from './ingest'
 import { type StoredAsset, note } from '../shared/core'
 import { wake } from './wake'
 import { processAI, type AIJob } from './ai'
+import type { Provider } from './meter'
 import { telegram, daily, type Payload } from './telegram'
-export async function drain(store: Store, limit: number = 4) {
+
+type ClaimedJob = { key: string; claim_id: string; tries: number } & (
+  | { kind: 'ai'; payload: AIJob }
+  | { kind: 'cleanup'; payload: string[] }
+  | { kind: 'telegram' | 'delivery' | 'notice'; payload: Payload }
+  | { kind: 'extract'; payload: Extraction }
+)
+
+export async function drain(store: Store, limit: number = 4, provider?: Provider) {
   const end = Date.now() + 30000
-  for (let i = 0; i < limit && Date.now() < end; i++) {
-    const [item] =
-      await store.rpc<
-        Array<
-          { key: string; claim_id: string; tries: number } & (
-            | { kind: 'ai'; payload: AIJob }
-            | { kind: 'cleanup'; payload: string[] }
-            | { kind: 'telegram' | 'delivery' | 'notice'; payload: Payload }
-            | { kind: 'extract'; payload: Extraction }
-          )
-        >
-      >('claim')
-    if (!item) return
+  const pending = new Map<string, Promise<void>>()
+  async function run(item: ClaimedJob, after?: Promise<void>) {
     const update = await withLease(store, item, async (checkpoint: Checkpoint) => {
       try {
+        if (after) {
+          // Keep the queued claim leased, then fence off expired workers
+          // before starting any side effects.
+          try {
+            await after
+          } catch {
+            // A failed lease write belongs to the preceding job.
+            return { status: 'ready' }
+          }
+          await checkpoint('Starting job')
+        }
         if (item.kind === 'ai' || item.kind === 'extract') {
           const progress =
             item.kind === 'extract'
-              ? await processExtraction(store, item.payload, undefined, undefined, checkpoint)
-              : await processAI(store, item.payload, undefined, checkpoint)
+              ? await processExtraction(store, item.payload, provider, undefined, checkpoint)
+              : await processAI(store, item.payload, provider, checkpoint, pending)
           if (progress) {
             const step =
               'pages' in progress
@@ -105,6 +114,28 @@ export async function drain(store: Store, limit: number = 4) {
         }
       }
     }
+  }
+  // Pair independent index jobs only. Other jobs can mutate the vault or
+  // depend on earlier work, so start them after the previous claim finishes.
+  for (let i = 0; i < limit && Date.now() < end; i++) {
+    const [item] = await store.rpc<ClaimedJob[]>('claim')
+    if (!item) return
+    const first = run(item)
+    if (item.kind !== 'ai' || item.payload.f !== 'index' || i + 1 >= limit || Date.now() >= end) {
+      await first
+      continue
+    }
+    const id = item.payload.ids[0]
+    const second = store.rpc<ClaimedJob[]>('claim').then(([next]: ClaimedJob[]) => {
+      if (!next) return
+      i++
+      const independent =
+        next.kind === 'ai' && next.payload.f === 'index' && next.payload.ids[0] !== id
+      return run(next, independent ? undefined : first)
+    })
+    // A failed claim or final lease write must not abandon its sibling.
+    const results = await Promise.allSettled([first, second])
+    for (const result of results) if (result.status === 'rejected') throw result.reason
   }
   // Continue a long OCR/digest chain promptly. An empty queue exits above.
   await wake()

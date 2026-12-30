@@ -37,7 +37,15 @@ export function connection() {
   const db = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  async function read() {
+  async function revision() {
+    const { data, error } = await db.from('vault').select('rev').eq('owner', o!).single()
+    if (error || !data) throw Error('Owner unavailable')
+    return data.rev as number
+  }
+  async function read(previous?: { rev: number; s: State }) {
+    // Every vault mutation advances rev. Only reuse a caller's unmodified
+    // snapshot after confirming the owner row still exists at that revision.
+    if (previous && (await revision()) === previous.rev) return previous
     const { data, error } = await db.from('vault').select('rev,body').eq('owner', o!).single()
     if (error || !data) throw Error('Owner unavailable')
     return { rev: data.rev as number, s: (data.body ?? empty()) as State }
@@ -65,7 +73,7 @@ export function connection() {
     }
     throw Error('Conflict')
   }
-  return { db, o, read, commit, mutate, rpc }
+  return { db, o, read, revision, commit, mutate, rpc }
 }
 export type Store = ReturnType<typeof connection>
 export type Work = { key: string; kind: string; payload: unknown }

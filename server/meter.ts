@@ -94,6 +94,7 @@ export function meter(
   provider: Provider = openAI,
   indexTarget?: IndexTarget,
 ) {
+  let snapshot = { s, rev }
   return async function run<T>(
     feature: Feature,
     content: unknown,
@@ -139,14 +140,35 @@ export function meter(
     const textBytes = Buffer.byteLength(serial) - (image ? 4 * Math.ceil(image.bytes.length / 3) : 0)
     if (textBytes > 28500 || (typeof content === 'string' && Buffer.byteLength(content) > 8000))
       throw Error('Context limit')
-    const { data: p } = await store.db
-      .from('prices')
-      .select('*')
-      .eq('model', model)
-      .lte('effective', new Date().toISOString())
-      .order('effective', { ascending: false })
-      .limit(1)
-      .single()
+    // Only background passage embeddings depend on a single note. Search
+    // embeddings and other requests still require the original vault snapshot.
+    const target = embedding && feature === 'index' ? indexTarget : undefined
+    async function guard() {
+      const latest = await store.read(snapshot)
+      if (target) checkIndexTarget(latest.s, target, s.epoch)
+      else if (latest.rev !== rev || !enabled(latest.s, feature))
+        throw Error('Permissions or version changed')
+      snapshot = latest
+      return latest.rev
+    }
+    const keyFor = (revision: number) => hash('v1' + feature + serial + ':' + revision)
+    const o = store.o
+    // Look up the likely cache key while checking permissions. Never consume
+    // a response from a different revision, even after an unrelated edit.
+    const known = snapshot.rev
+    const [checked, response, { data: p }] = await Promise.all([
+      guard(),
+      cachedResponse(store, keyFor(known)),
+      store.db
+        .from('prices')
+        .select('*')
+        .eq('model', model)
+        .lte('effective', new Date().toISOString())
+        .order('effective', { ascending: false })
+        .limit(1)
+        .single(),
+    ])
+    const cached = checked === known ? response : await cachedResponse(store, keyFor(checked))
     if (!p?.verified || (!embedding && !p.output) || !Number.isSafeInteger(p.input))
       throw Error('Verify model pricing')
     if (image && (!Number.isSafeInteger(p.vision_max_tokens) || p.vision_max_tokens <= 0))
@@ -155,25 +177,14 @@ export function meter(
       ? (textBytes + 512 + p.vision_max_tokens) * p.input + cap * p.output
       : bound(body, p, cap)
     if (!Number.isSafeInteger(reservation)) throw Error('Verify model pricing')
-    // Only background passage embeddings depend on a single note. Search
-    // embeddings and other requests still require the original vault snapshot.
-    const target = embedding && feature === 'index' ? indexTarget : undefined
-    async function guard() {
-      const latest = await store.read()
-      if (target) checkIndexTarget(latest.s, target, s.epoch)
-      else if (latest.rev !== rev || !enabled(latest.s, feature))
-        throw Error('Permissions or version changed')
-      return latest.rev
-    }
-    const keyFor = (revision: number) => hash('v1' + feature + serial + ':' + revision)
-    const o = store.o
-    const cached = await cachedResponse(store, keyFor(await guard()))
     if (cached !== undefined) {
       await guard()
       return schema.parse(cached)
     }
     async function reserve(attempt: number) {
-      let expected = await guard()
+      // reserve atomically checks expected under the owner lock. Refresh on
+      // retries, or when a concurrent edit invalidates the first check.
+      let expected = attempt === 0 ? checked : await guard()
       for (let conflict = 0; conflict < 3; conflict++) {
         const key = keyFor(expected)
         const k = key + '-' + attempt

@@ -1095,3 +1095,79 @@ test('Wiki jobs avoid stale writes, blocked collections and duplicate topics', a
   assert.equal(existing.state.suggestions[0].reason, 'conflicting')
   assert.equal(existing.state.notes[0].v, 1)
 })
+
+test('index workers overlap two notes, share repeated passages and serialize other jobs', async () => {
+  let s = capture('First\n\n共同段落')
+  for (const text of ['第二\n\n共同段落', 'Third', '第四']) {
+    s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text) })
+  }
+  const { store, embed, f, writes } = indexFixture(s)
+  const queue = [...s.notes].reverse().map((n) => job(s, 'index', [n]))
+  const third = queue[2].key
+  queue.splice(3, 0, { key: 'cleanup', kind: 'cleanup', payload: [] })
+  const done: string[] = []
+  let active = 0
+  let peak = 0
+  const worker = {
+    ...store,
+    rpc: async (fn: string, args: { job_key: string; patch: { status?: string } }) => {
+      if (fn === 'claim')
+        return queue.splice(0, 1).map((entry: Work) => ({ ...entry, tries: 1, claim_id: uid() }))
+      if (fn === 'update_job') {
+        if (args.job_key === 'cleanup') assert(done.includes(third))
+        if (args.patch.status) {
+          assert.equal(args.patch.status, 'done')
+          done.push(args.job_key)
+        }
+        return true
+      }
+      if (fn === 'find_notes') return []
+      return store.rpc(fn, args)
+    },
+  } as unknown as Store
+  await drain(worker, 4, async (body: object, embedding: boolean) => {
+    peak = Math.max(peak, ++active)
+    await new Promise((resolve) => setImmediate(resolve))
+    active--
+    return embed(body, embedding)
+  })
+  assert.equal(peak, 2)
+  assert.equal(active, 0)
+  assert.equal(done.length, 4)
+  assert.equal(done.at(-1), 'cleanup')
+  assert.equal(queue.length, 1)
+  assert.equal(f.reservations.length, 4)
+  assert.equal(f.settled, 4)
+  assert.equal(writes.length, 5)
+})
+
+test('indexing drops a speculative response if the revision changed during lookup', async () => {
+  const { store, task, f, embed, writes } = indexFixture(capture('版本'))
+  const keys: string[] = []
+  const db = store.db
+  const worker = {
+    ...store,
+    db: {
+      ...db,
+      from: (table: string) => {
+        if (table !== 'responses') return db.from(table)
+        const query = {
+          select: () => query,
+          eq: (key: string, value: string) => {
+            if (key === 'key') keys.push(value)
+            return query
+          },
+          maybeSingle: () => ({ data: keys.length === 1 ? { value: 'stale' } : null }),
+          upsert: () => ({}),
+        }
+        return query
+      },
+    },
+  } as unknown as Store
+  await processAI(worker, task, embed, async () => {
+    if (!writes.length) assert(await store.commit(1, f.state))
+  })
+  assert.equal(new Set(keys).size, 2)
+  assert.equal(f.settled, 1)
+  assert.deepEqual(writes, [0])
+})
