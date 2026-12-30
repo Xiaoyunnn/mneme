@@ -346,6 +346,8 @@ function jobMessage(job: Job) {
     case 'block attempts':
       return 'The former daily request limit blocked this job. Retry to continue within your budget.'
     case 'duplicate':
+      if (job.feature === 'organize')
+        return 'Organization was already requested. Retry to check for a saved result. A new attempt may incur a charge.'
       if (job.feature === 'index')
         return 'This passage was already requested. Retry to check for a saved embedding and resume indexing.'
   }

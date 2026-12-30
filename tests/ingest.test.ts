@@ -958,6 +958,133 @@ function wikiFixture() {
   return { s, source, organized, create, task }
 }
 
+function competingOrganization(status: string, ageMs: number = 0) {
+  const { s, organized, task } = wikiFixture()
+  const { store } = fixture(s)
+  const attempts: string[] = [],
+    settlements: string[] = []
+  const options = { cached: false, revoke: false, block: false }
+  const at = new Date(Date.now() - ageMs).toISOString()
+  let calls = 0
+  const worker = {
+    ...store,
+    db: {
+      ...store.db,
+      from: (table: string) => {
+        if (table === 'prices') return store.db.from(table)
+        assert(['responses', 'ledger'].includes(table))
+        const filters: Record<string, string> = {}
+        const query = {
+          select: () => query,
+          eq: (field: string, value: string) => {
+            filters[field] = value
+            return query
+          },
+          maybeSingle: async () => {
+            assert.equal(filters.owner, store.o)
+            if (table === 'responses')
+              return { data: attempts.length && options.cached ? { value: organized } : null }
+            assert.equal(filters.feature, 'organize')
+            assert.equal(filters.key, attempts[0])
+            if (options.revoke) await store.commit(1, { ...s, prefs: { ...s.prefs, ai: false } })
+            return { data: { status, at } }
+          },
+          upsert: () => ({}),
+        }
+        return query
+      },
+    },
+    rpc: async (fn: string, args: { k: string; attempt_no: number }) => {
+      if (fn === 'reserve') {
+        attempts.push(args.k)
+        if (!args.attempt_no) return 'duplicate'
+        if (options.block) return 'block daily'
+      }
+      if (fn === 'settle') settlements.push(args.k)
+      return store.rpc(fn, args)
+    },
+  } as unknown as Store
+  const send: Provider = async (body: object, embedding: boolean) => {
+    calls++
+    return provider(organized)(body, embedding)
+  }
+  return {
+    options,
+    attempts,
+    settlements,
+    worker,
+    task,
+    send,
+    get calls() {
+      return calls
+    },
+    run: () => processAI(worker, task, send),
+  }
+}
+
+test('Organize reuses a late response only while the original revision is permitted', async () => {
+  for (const revoke of [false, true]) {
+    const job = competingOrganization('settled')
+    job.options.cached = true
+    job.options.revoke = revoke
+    if (revoke) await assert.rejects(job.run(), /Permissions or version changed/)
+    else await job.run()
+    assert.equal((await job.worker.read()).s.notes[0].v, revoke ? 1 : 2)
+    assert.equal(job.calls, 0)
+    assert.deepEqual(job.settlements, [])
+  }
+})
+
+test('Organize waits for recent reservations without dropping job progress or dispatching', async () => {
+  for (const status of ['pending', 'settled']) {
+    const { worker, task, send, settlements } = competingOrganization(status)
+    const queue = [{ kind: 'ai', key: 'organize', claim_id: uid(), tries: 2, payload: task }]
+    const outcomes: { status?: string; error?: string }[] = []
+    await drain(
+      {
+        ...worker,
+        rpc: async (fn: string, args: { patch: { status?: string } }) => {
+          if (fn === 'claim') return queue.splice(0)
+          if (fn === 'update_job') {
+            if (args.patch.status) outcomes.push(args.patch)
+            return true
+          }
+          return worker.rpc(fn, args)
+        },
+      } as unknown as Store,
+      1,
+      send,
+    )
+    assert.equal(outcomes[0].status, 'ready')
+    assert.match(outcomes[0].error!, /organization/)
+    assert(!('payload' in outcomes[0]))
+    assert.deepEqual(settlements, [])
+  }
+})
+
+test('Organize respects retry limits and meters only a fresh retry after a failed or stale request', async (t: test.TestContext) => {
+  await assert.rejects(competingOrganization('failed').run(), /Retry limit reached/)
+  process.env.AI_MAX_RETRIES = '1'
+  t.after(() => {
+    process.env.AI_MAX_RETRIES = '0'
+  })
+  for (const status of ['failed', 'pending', 'settled']) {
+    const job = competingOrganization(status, status === 'failed' ? 0 : 300_000)
+    await job.run()
+    assert.equal(job.calls, 1)
+    assert.equal(job.attempts.length, 2)
+    assert.equal(job.attempts[1], job.attempts[0].replace(/-0$/, '-1'))
+    assert.deepEqual(job.settlements, [job.attempts[1]])
+  }
+  for (const block of [false, true]) {
+    const job = competingOrganization(block ? 'failed' : 'block daily')
+    job.options.block = block
+    await assert.rejects(job.run(), /block daily/)
+    assert.equal(job.calls, 0)
+    assert.deepEqual(job.settlements, [])
+  }
+})
+
 test('a metered Wiki creation shares raw captures, keeps stable citations and respects privacy changes', async () => {
   const { s, source, organized, create, task } = wikiFixture()
   const f = fixture(s)

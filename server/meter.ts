@@ -1,4 +1,4 @@
-import { cachedResponse, recoverEmbedding } from './ai-cache'
+import { cachedResponse, recoverRequest } from './ai-cache'
 import { IndexTargetChanged, ModelRequestError } from './job-errors'
 import { z } from 'zod'
 import { allowed, note, type Kind, type Note, type State } from '../shared/core'
@@ -198,7 +198,7 @@ export function meter(
           expected,
         })
         if (status === 'pending') return { k, key, status }
-        if (status === 'duplicate' && target) return { k, key, status }
+        if (status === 'duplicate' && (target || feature === 'organize')) return { k, key, status }
         // A stale revision returns disabled before reserve creates a ledger row.
         // Retry only when a new snapshot still permits this exact passage.
         if (target && status === 'disabled') {
@@ -216,8 +216,11 @@ export function meter(
     for (let attempt = 0; attempt <= retries; attempt++) {
       const { k, key, status } = await reserve(attempt)
       if (status === 'duplicate') {
-        if (typeof content !== 'string') throw Error('Invalid embedding input')
-        const result = await recoverEmbedding(store, key, attempt, model, content, attempt < retries)
+        const request =
+          feature === 'organize'
+            ? ({ feature } as const)
+            : ({ feature: 'index', model, text: z.string().parse(content) } as const)
+        const result = await recoverRequest(store, key, attempt, attempt < retries, request)
         if (result === undefined) continue
         await guard()
         return schema.parse(result)

@@ -187,6 +187,7 @@ test.describe('Settings requests', () => {
         error,
       }),
     )
+    jobs.push({ ...jobs[0], key: uid(), feature: 'organize' })
     await p.route('**/api/mneme', async (route: Route) => {
       const { action } = route.request().postDataJSON()
       if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
@@ -196,6 +197,7 @@ test.describe('Settings requests', () => {
     await p.goto('http://127.0.0.1:5175/settings')
     const list = p.getByRole('region', { name: 'Background jobs' })
     await expect(list).toContainText('Retry to check for a saved embedding')
+    await expect(list).toContainText('Organization was already requested')
     await expect(list).toContainText('exceed the daily AI budget')
     await expect(list).toContainText('exceed the monthly AI budget')
     await expect(list).toContainText('former daily request limit')

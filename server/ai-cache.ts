@@ -1,5 +1,5 @@
 import { env, hash, type Store } from './db'
-import { EmbeddingConflict } from './job-errors'
+import { EmbeddingConflict, ReservationConflict } from './job-errors'
 
 export async function cachedResponse(store: Store, key: string): Promise<unknown> {
   const { data, error } = await store.db
@@ -25,20 +25,19 @@ export async function cachedEmbedding(store: Store, model: string, digest: strin
 }
 
 // A duplicate reservation grants no permission to dispatch or settle. Only a
-// new, separately budgeted attempt can send the passage to the provider again.
-export async function recoverEmbedding(
+// new, separately budgeted attempt can send the request to the provider again.
+export async function recoverRequest(
   store: Store,
   key: string,
   attempt: number,
-  model: string,
-  text: string,
   canRetry: boolean,
+  request: { feature: 'organize' } | { feature: 'index'; model: string; text: string },
 ): Promise<unknown> {
   const { data, error } = await store.db
     .from('ledger')
     .select('status,at')
     .eq('owner', store.o)
-    .eq('feature', 'index')
+    .eq('feature', request.feature)
     .eq('key', key + '-' + attempt)
     .maybeSingle()
   if (error || !data) throw Error('Database unavailable')
@@ -50,20 +49,26 @@ export async function recoverEmbedding(
   // The response is revision-specific, but saved vectors survive unrelated saves.
   const response = await cachedResponse(store, key)
   if (response !== undefined) return response
-  const embedding = await cachedEmbedding(store, model, hash(text))
-  if (embedding) return JSON.parse(embedding)
+  if (request.feature === 'index') {
+    const embedding = await cachedEmbedding(store, request.model, hash(request.text))
+    if (embedding) return JSON.parse(embedding)
+  }
+  const conflict = (reason: ReservationConflict['reason']) =>
+    request.feature === 'index'
+      ? new EmbeddingConflict(reason)
+      : new ReservationConflict(reason, 'organize')
 
   if (status !== 'failed') {
     const age = Date.now() - Date.parse(at)
     if (!Number.isFinite(age)) throw Error('Database unavailable')
     // Allow at least one worker lease, including time to persist a settled result.
     const grace = Math.max(90_000, Number(env.AI_TIMEOUT_MS || 12000) + 30_000)
-    if (!(age >= grace)) throw new EmbeddingConflict(status === 'pending' ? 'pending' : 'saving')
+    if (!(age >= grace)) throw conflict(status === 'pending' ? 'pending' : 'saving')
   }
   if (!canRetry) {
-    if (status === 'pending') throw new EmbeddingConflict('stale')
-    if (status === 'settled') throw new EmbeddingConflict('missing')
-    throw new EmbeddingConflict('failed')
+    if (status === 'pending') throw conflict('stale')
+    if (status === 'settled') throw conflict('missing')
+    throw conflict('failed')
   }
   return undefined
 }

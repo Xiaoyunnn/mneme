@@ -86,6 +86,8 @@ Editing the indexed note or changing its AI permissions stops work on the old ve
 
 When another worker has already requested the same passage, Mneme checks for a saved response or a reusable embedding. A recent pending request or a newly settled request with no saved result gets time to finish. The queue checks again automatically. A failed request can retry immediately. After the waiting period, a missing result can also use a new metered attempt, subject to the configured retry and spending limits. An unsettled original request keeps its budget reservation. A budget block stops processing and shows the specific limit in Settings.
 
+For **Organize note**, an older “duplicate” error means a matching AI request was already recorded. Choose **Retry job** to check for a saved response. Mneme waits for recent requests and can make a separately metered attempt for a failed or stale request within the configured retry and spending limits. Retrying a job does not reset the provider retry limit or release an outstanding reservation.
+
 If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
 
 ## Work with notes in Codex

@@ -101,12 +101,27 @@ const embeddingMessages = {
   failed: 'The previous embedding request failed. Retry limit reached.',
 }
 
-export class EmbeddingConflict extends Error {
-  constructor(readonly reason: keyof typeof embeddingMessages) {
-    super(embeddingMessages[reason])
+const organizeMessages = {
+  pending: 'An earlier organization request is still pending. Check AI usage before retrying.',
+  saving: 'Waiting for another worker to save the organization result.',
+  stale: 'An organization request is still unsettled. Retry limit reached. Check AI usage.',
+  missing: 'The organization request settled without a saved result. Retry limit reached.',
+  failed: 'The previous organization request failed. Retry limit reached.',
+}
+
+type Reason = keyof typeof embeddingMessages
+export class ReservationConflict extends Error {
+  constructor(readonly reason: Reason, readonly feature: 'index' | 'organize') {
+    super((feature === 'index' ? embeddingMessages : organizeMessages)[reason])
   }
   get retryable() {
     return this.reason === 'pending' || this.reason === 'saving'
+  }
+}
+
+export class EmbeddingConflict extends ReservationConflict {
+  constructor(reason: Reason) {
+    super(reason, 'index')
   }
 }
 
@@ -120,7 +135,8 @@ export class ModelRequestError extends Error {
 }
 
 export function jobError(error: unknown): string {
-  if (error instanceof EmbeddingConflict) return embeddingMessages[error.reason]
+  if (error instanceof ReservationConflict)
+    return (error.feature === 'index' ? embeddingMessages : organizeMessages)[error.reason]
   if (error instanceof GrammyError) {
     const method = error.method === 'getFile' || error.method === 'sendMessage' ? ' ' + error.method : ''
     const code = Number.isInteger(error.error_code) ? ' ' + error.error_code : ''
