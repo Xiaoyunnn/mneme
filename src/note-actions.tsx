@@ -61,7 +61,7 @@ export function NoteActions({ note: n, label }: { note: Note; label: string }) {
     </Modal>
   )
 }
-export async function requestAI(feature: string, ids: string[], advanced = false) {
+export async function requestAI(feature: string, ids: string[], advanced: boolean = false) {
   try {
     await api('generate', { feature, ids, advanced })
     await sync()

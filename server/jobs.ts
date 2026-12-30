@@ -1,13 +1,13 @@
-import { withLease } from './lease'
+import { type Checkpoint, withLease } from './lease'
 import { jobError } from './job-errors'
 import { connection, production, env, enqueue, type Store } from './db'
 import { assets } from '../shared/portable'
 import { completion, processExtraction, type Extraction } from './ingest'
-import { note } from '../shared/core'
+import { type StoredAsset, note } from '../shared/core'
 import { wake } from './wake'
 import { processAI, type AIJob } from './ai'
 import { telegram, daily, type Payload } from './telegram'
-export async function drain(store: Store, limit = 4) {
+export async function drain(store: Store, limit: number = 4) {
   const end = Date.now() + 30000
   for (let i = 0; i < limit && Date.now() < end; i++) {
     const [item] =
@@ -22,7 +22,7 @@ export async function drain(store: Store, limit = 4) {
         >
       >('claim')
     if (!item) return
-    const update = await withLease(store, item, async (checkpoint) => {
+    const update = await withLease(store, item, async (checkpoint: Checkpoint) => {
       try {
         if (item.kind === 'ai' || item.kind === 'extract') {
           const progress =
@@ -39,10 +39,10 @@ export async function drain(store: Store, limit = 4) {
             return { payload: progress, status: 'ready', step }
           }
         } else if (item.kind === 'cleanup') {
-          const retained = new Set(assets((await store.read()).s).map((x) => x.id))
+          const retained = new Set(assets((await store.read()).s).map((x: StoredAsset) => x.id))
           const paths = item.payload
-            .filter((id) => !retained.has(id))
-            .map((id) => store.o + '/' + id)
+            .filter((id: string) => !retained.has(id))
+            .map((id: string) => store.o + '/' + id)
           await checkpoint('Checked file references')
           if (paths.length) {
             const { error } = await store.db.storage.from('attachments').remove(paths)
@@ -55,7 +55,7 @@ export async function drain(store: Store, limit = 4) {
             .eq('owner', store.o)
             .in('key', item.payload.after)
           if (error || !data) throw Error('Jobs unavailable')
-          if (data.some((j) => j.status === 'ready' || j.status === 'running')) {
+          if (data.some((j: { status: string }) => j.status === 'ready' || j.status === 'running')) {
             return { status: 'ready', waiting: true, step: 'Checked related jobs' }
           } else
             await telegram(
@@ -64,7 +64,7 @@ export async function drain(store: Store, limit = 4) {
                 ...item.payload,
                 partial:
                   data.length < new Set(item.payload.after).size ||
-                  data.some((j) => j.status !== 'done'),
+                  data.some((j: { status: string }) => j.status !== 'done'),
               },
               checkpoint,
             )

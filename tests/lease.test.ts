@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Store } from '../server/db'
-import { withLease } from '../server/lease'
+import { type Checkpoint, withLease } from '../server/lease'
 
 const claim = { key: 'synthetic', claim_id: 'worker-1' }
 
-test('leases renew during long work and stop on completion', async (t) => {
+test('leases renew during long work and stop on completion', async (t: test.TestContext) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const patches: object[] = []
   const store = {
@@ -18,7 +18,7 @@ test('leases renew during long work and stop on completion', async (t) => {
       return true
     },
   } as unknown as Store
-  const done = await withLease(store, claim, async (checkpoint) => {
+  const done = await withLease(store, claim, async (checkpoint: Checkpoint) => {
     for (let i = 0; i < 4; i++) {
       t.mock.timers.tick(30_000)
       await Promise.resolve()
@@ -38,7 +38,7 @@ test('leases renew during long work and stop on completion', async (t) => {
   ])
 })
 
-test('losing a claim prevents progress writes and completion by the previous worker', async (t) => {
+test('losing a claim prevents progress writes and completion by the previous worker', async (t: test.TestContext) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   let calls = 0
   const store = {
@@ -47,7 +47,7 @@ test('losing a claim prevents progress writes and completion by the previous wor
       return false
     },
   } as unknown as Store
-  const result = await withLease(store, claim, async (checkpoint) => {
+  const result = await withLease(store, claim, async (checkpoint: Checkpoint) => {
     t.mock.timers.tick(30_000)
     await Promise.resolve()
     await assert.rejects(checkpoint('Checked file references'), /Lease expired/)

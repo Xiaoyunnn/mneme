@@ -4,6 +4,9 @@ import assert from 'node:assert/strict'
 import { daily, receive, callback, valid, deliver } from '../server/telegram'
 import { seed } from '../shared/seed'
 import {
+  type Note,
+  type Card,
+  type CardSource,
   apply,
   current,
   dispatch,
@@ -36,7 +39,7 @@ test('Singapore morning, quiet day, duplicate dispatch and offline replay', () =
   const s = seed(now)
   s.prefs.telegram = s.prefs.delivery = true
   assert.equal(daily(s, now - 1).length, 0)
-  assert.equal(new Set([...daily(s, now), ...daily(s, now + 3600000)].map((x) => x.key)).size, 1)
+  assert.equal(new Set([...daily(s, now), ...daily(s, now + 3600000)].map((x: Work) => x.key)).size, 1)
   assert.notEqual(day(now - 28800001), day(now - 28800000))
   assert.deepEqual(pending(empty(), now), [])
   const r = dispatch(s, { op: 'start', id: uid(), extra: false }, now),
@@ -81,7 +84,7 @@ test('separate 20-card streams, urgency, missing types and variable limits', () 
   }
   for (const hist of [generated, s.shown])
     assert.deepEqual(
-      types.map((t) => hist.filter((x) => x === t).length),
+      types.map((t: Kind) => hist.filter((x: Kind) => x === t).length),
       weights,
     )
   s.prefs.limit = 3
@@ -175,10 +178,10 @@ test('Telegram transport shares the session, supports reply, no automatic grade 
   await deliver(store, { ...payload, cmd: 'undo' }, api, '7')
   assert.match(messages.at(-1)!, /Permanently delete/)
   await deliver(store, { ...payload, cmd: 'help', callback: 'undo:' + capture.id }, api, '7')
-  assert(s.notes.some(n => n.id === capture.id))
+  assert(s.notes.some((n: Note) => n.id === capture.id))
   await deliver(store, { ...payload, cmd: 'help', callback: 'delete:' + capture.id }, api, '7')
-  assert(!s.notes.some(n => n.id === capture.id))
-  assert(!s.cards.some(c => c.sources.some(source => source.id === capture.id)))
+  assert(!s.notes.some((n: Note) => n.id === capture.id))
+  assert(!s.cards.some((c: Card) => c.sources.some((source: CardSource) => source.id === capture.id)))
   s = empty()
   s.prefs.telegram = s.prefs.delivery = true
   const count = messages.length

@@ -3,7 +3,7 @@ import { Checkbox, Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { state as s, api, sync, demo } from './store'
-import { day, allowed, classificationCandidates } from '../shared/core'
+import { type Note, day, allowed, classificationCandidates } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
 export interface Usage {
   server: boolean
@@ -45,14 +45,14 @@ export function UsagePanel() {
     pending.current = true
     const request =
       import.meta.env.DEV && demo
-        ? import('./demo-usage').then((m) => m.sampleUsage())
+        ? import('./demo-usage').then((m: typeof import('./demo-usage')) => m.sampleUsage())
         : api<Usage>('usage')
     await request
-      .then((result) => {
+      .then((result: Usage) => {
         set(result)
         report('')
       })
-      .catch((e) => report(e.message))
+      .catch((e: unknown) => report(e instanceof Error ? e.message : 'Usage unavailable.'))
       .finally(() => {
         pending.current = false
       })
@@ -62,12 +62,12 @@ export function UsagePanel() {
   }, [])
   async function retry(key: string) {
     if (demo) {
-      await new Promise((resolve) => setTimeout(resolve, 600))
+      await new Promise<void>((resolve: () => void) => setTimeout(resolve, 600))
       set(
-        (current) =>
+        (current: Usage | undefined) =>
           current && {
             ...current,
-            jobs: current.jobs.map((job) =>
+            jobs: current.jobs.map((job: Usage['jobs'][number]) =>
               job.key === key
                 ? { ...job, status: 'ready', error: null, tries: 0, elapsed_ms: null }
                 : job,
@@ -81,12 +81,18 @@ export function UsagePanel() {
   }
   async function deleteJob(key: string) {
     if (!demo) await api('deleteJob', { key })
-    set((current) => current && { ...current, jobs: current.jobs.filter((job) => job.key !== key) })
+    set(
+      (current: Usage | undefined) =>
+        current && {
+          ...current,
+          jobs: current.jobs.filter((job: Usage['jobs'][number]) => job.key !== key),
+        },
+    )
   }
   async function indexHistorical() {
-    const list = s.notes.filter((n) => allowed(s, n))
+    const list = s.notes.filter((n: Note) => allowed(s, n))
     const encoder = new TextEncoder()
-    const bytes = list.reduce((total, n) => total + encoder.encode(n.body).length + 600, 0)
+    const bytes = list.reduce((total: number, n: Note) => total + encoder.encode(n.body).length + 600, 0)
     const estimate = money(bytes * 20)
     if (!confirm(`Index ${list.length} eligible notes? Estimate ${estimate} at reference rates.`)) return
     for (const n of list) await api('generate', { ids: [n.id], feature: 'index' })
@@ -131,19 +137,24 @@ function HistoricalClassification({ data, load }: { data: Usage; load: () => Pro
     const selection = includeOtherTypes ? 'eligible' : 'eligible Knowledge'
     const count = notes.length + ' ' + selection + (notes.length === 1 ? ' note' : ' notes')
     if (demo) return report(`Demo preview · ${count}. No requests sent.`)
-    if (!confirm(
-      `Classify ${count} with ${model}?\n\n` +
-        'Mneme sends titles and text to OpenAI, using excerpts for long notes. ' +
-        'Only the note type can change. Each note may use a paid request plus retries, subject to your AI limits.',
-    )) return
-    const versions = Object.fromEntries(notes.map((n) => [n.id, n.v]))
+    if (
+      !confirm(
+        `Classify ${count} with ${model}?\n\n` +
+          'Mneme sends titles and text to OpenAI, using excerpts for long notes. ' +
+          'Only the note type can change. Each note may use a paid request plus retries, subject to your AI limits.',
+      )
+    )
+      return
+    const versions = Object.fromEntries(notes.map((n: Note) => [n.id, n.v]))
     const { queued } = await api<{ queued: number }>('classifyHistorical', {
       versions,
       includeOtherTypes,
     })
-    report(queued
-      ? `${queued} new classification ${queued === 1 ? 'job' : 'jobs'} queued. Check Background jobs for progress.`
-      : 'No new jobs. These versions were already submitted or changed since your last sync.')
+    report(
+      queued
+        ? `${queued} new classification ${queued === 1 ? 'job' : 'jobs'} queued. Check Background jobs for progress.`
+        : 'No new jobs. These versions were already submitted or changed since your last sync.',
+    )
     await load()
   }
   return (
@@ -157,7 +168,7 @@ function HistoricalClassification({ data, load }: { data: Usage; load: () => Pro
           <Checkbox
             label="Also reclassify other note types"
             checked={includeOtherTypes}
-            onChange={(value) => {
+            onChange={(value: boolean) => {
               include(value)
               report('')
             }}
@@ -216,7 +227,7 @@ function Budget({ data: d }: { data: Usage }) {
             ['Telegram', d.telegram],
             ['Mirror', d.mirror],
           ] as const
-        ).map(([name, on]) => (
+        ).map(([name, on]: readonly [string, boolean]) => (
           <span key={name} data-on={!!on}>
             {name} {on ? 'on' : 'off'}
           </span>
@@ -228,35 +239,42 @@ function Budget({ data: d }: { data: Usage }) {
             ['daily', 'Today', today, tomorrow],
             ['monthly', 'This month', month, reset],
           ] as const
-        ).map(([k, title, x, when]) => {
-          const cap = Math.min(s.prefs[k], d.limits[k]) * 1e9
-          const used = x.spent + x.held
-          return (
-            <div className="usage-budget" key={k}>
-              <div className="usage-row">
-                <strong>{title}</strong>
-                <span>
-                  {dollars(Math.max(0, cap - used))} left of {dollars(cap)}
-                </span>
+        ).map(
+          ([k, title, x, when]: readonly [
+            'daily' | 'monthly',
+            string,
+            ReturnType<typeof totals>,
+            string,
+          ]) => {
+            const cap = Math.min(s.prefs[k], d.limits[k]) * 1e9
+            const used = x.spent + x.held
+            return (
+              <div className="usage-budget" key={k}>
+                <div className="usage-row">
+                  <strong>{title}</strong>
+                  <span>
+                    {dollars(Math.max(0, cap - used))} left of {dollars(cap)}
+                  </span>
+                </div>
+                <div className="usage-track" aria-hidden="true">
+                  <span style={{ width: Math.min(100, (100 * x.spent) / (cap || 1)) + '%' }} />
+                  <span style={{ width: Math.min(100, (100 * x.held) / (cap || 1)) + '%' }} />
+                </div>
+                <div className="usage-row text-muted">
+                  <span>
+                    {dollars(x.spent)} spent · {dollars(x.held)} reserved
+                  </span>
+                  <span>Resets {shortDate.format(Date.parse(when))}</span>
+                </div>
+                {used >= cap * 0.8 && (
+                  <strong role="alert">
+                    {used >= cap ? 'Budget limit reached' : 'Over 80% of budget used'}
+                  </strong>
+                )}
               </div>
-              <div className="usage-track" aria-hidden="true">
-                <span style={{ width: Math.min(100, (100 * x.spent) / (cap || 1)) + '%' }} />
-                <span style={{ width: Math.min(100, (100 * x.held) / (cap || 1)) + '%' }} />
-              </div>
-              <div className="usage-row text-muted">
-                <span>
-                  {dollars(x.spent)} spent · {dollars(x.held)} reserved
-                </span>
-                <span>Resets {shortDate.format(Date.parse(when))}</span>
-              </div>
-              {used >= cap * 0.8 && (
-                <strong role="alert">
-                  {used >= cap ? 'Budget limit reached' : 'Over 80% of budget used'}
-                </strong>
-              )}
-            </div>
-          )
-        })}
+            )
+          },
+        )}
         <div className="usage-row">
           <span>
             Attempts today{' '}
@@ -378,9 +396,9 @@ function Jobs({
   retry: JobAction
   deleteJob: JobAction
 }) {
-  const titles = new Map(s.notes.map((n) => [n.id, n.title]))
-  const failed = jobs.filter((j) => j.status === 'failed')
-  const active = jobs.filter((j) => j.status !== 'failed')
+  const titles = new Map(s.notes.map((n: Note) => [n.id, n.title]))
+  const failed = jobs.filter((j: Usage['jobs'][number]) => j.status === 'failed')
+  const active = jobs.filter((j: Usage['jobs'][number]) => j.status !== 'failed')
   return (
     <section className="stack" aria-label="Background jobs">
       <h3>Background jobs</h3>
@@ -392,7 +410,7 @@ function Jobs({
             Includes Telegram and file processing. A failed job may have used no AI tokens.
           </p>
           <ul className="usage-card">
-            {[...failed, ...active].map((j) => {
+            {[...failed, ...active].map((j: Usage['jobs'][number]) => {
               const title = titles.get(j.source || j.target || '')
               const receipt = j.kind === 'telegram' && j.command === 'saved'
               const name = receipt
@@ -425,7 +443,7 @@ function Jobs({
               )
             })}
           </ul>
-          {!demo && active.some((j) => j.status === 'ready') && (
+          {!demo && active.some((j: Usage['jobs'][number]) => j.status === 'ready') && (
             <AsyncButton
               onAction={async () => {
                 await api('worker')
@@ -450,10 +468,10 @@ function Activity({ data: d }: { data: Usage }) {
     [feature, pick] = useState(''),
     [model, choose] = useState('')
   const { ledger, features, models } = useMemo(() => {
-    const modelNames = new Map(d.prices.map((p) => [p.version, p.model]))
+    const modelNames = new Map(d.prices.map((p: Usage['prices'][number]) => [p.version, p.model]))
     const features = new Set<string>()
     const models = new Set<string>()
-    const ledger = d.rows.map((row) => {
+    const ledger = d.rows.map((row: Row) => {
       const model = modelNames.get(row.version) || row.version
       features.add(row.feature)
       models.add(model)
@@ -494,15 +512,27 @@ function Activity({ data: d }: { data: Usage }) {
       <div className="grid grid-cols-2 gap-2">
         <label>
           From
-          <input type="date" value={from} onChange={(e) => start(e.target.value)} />
+          <input
+            type="date"
+            value={from}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => start(e.target.value)}
+          />
         </label>
         <label>
           To
-          <input type="date" value={to} onChange={(e) => end(e.target.value)} />
+          <input
+            type="date"
+            value={to}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => end(e.target.value)}
+          />
         </label>
-        <Select aria-label="Feature" value={feature} onChange={(e) => pick(e.target.value)}>
+        <Select
+          aria-label="Feature"
+          value={feature}
+          onChange={(e: React.ChangeEvent<HTMLSelectElement>) => pick(e.target.value)}
+        >
           <option value="">All features</option>
-          {features.map((f) => (
+          {features.map((f: string) => (
             <option value={f} key={f}>
               {label(f)}
             </option>
@@ -512,7 +542,7 @@ function Activity({ data: d }: { data: Usage }) {
           aria-label="Model"
           value={model}
           options={models}
-          onChange={(e) => choose(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLSelectElement>) => choose(e.target.value)}
         >
           <option value="">All models</option>
         </Select>
@@ -534,7 +564,7 @@ function Activity({ data: d }: { data: Usage }) {
               'Cached input': t.cached,
               'Output tokens': t.output,
               'Embedding tokens': t.embedding,
-            }).map(([name, value]) => (
+            }).map(([name, value]: [string, string | number]) => (
               <div key={name}>
                 <dt>{name}</dt>
                 <dd>{value.toLocaleString('en-US')}</dd>
@@ -558,8 +588,13 @@ function Activity({ data: d }: { data: Usage }) {
               </thead>
               <tbody>
                 {[...groups]
-                  .sort(([, a], [, b]) => b.spent - a.spent)
-                  .map(([key, group]) => (
+                  .sort(
+                    (
+                      [, a]: [string, { feature: string; model: string; spent: number }],
+                      [, b]: [string, { feature: string; model: string; spent: number }],
+                    ) => b.spent - a.spent,
+                  )
+                  .map(([key, group]: [string, { feature: string; model: string; spent: number }]) => (
                     <tr key={key}>
                       <th scope="row">{label(group.feature)}</th>
                       <td>{group.model}</td>
@@ -572,8 +607,8 @@ function Activity({ data: d }: { data: Usage }) {
           <details>
             <summary>Daily trend</summary>
             {[...daily]
-              .sort(([a], [b]) => b.localeCompare(a))
-              .map(([date, amount]) => (
+              .sort(([a]: [string, number], [b]: [string, number]) => b.localeCompare(a))
+              .map(([date, amount]: [string, number]) => (
                 <div className="usage-row" key={date}>
                   {date}
                   <progress aria-label={date} max={peak} value={amount} />
@@ -585,14 +620,14 @@ function Activity({ data: d }: { data: Usage }) {
       )}
       <details>
         <summary>Models and prices</summary>
-        {Object.entries(d.routes).map(([k, m]) => (
+        {Object.entries(d.routes).map(([k, m]: [string, string]) => (
           <div key={k} className="usage-row">
             <strong>{label(k)}</strong>
             <span>{m || 'Not configured'}</span>
           </div>
         ))}
         <p className="text-muted mt-3">USD per million tokens</p>
-        {d.prices.map((p) => (
+        {d.prices.map((p: Usage['prices'][number]) => (
           <div className="usage-job" key={p.version}>
             <div className="usage-row">
               <strong>{p.model}</strong>

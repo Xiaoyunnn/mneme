@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { X, FileText, ChevronRight } from 'lucide-react'
 import { state as s, send, zone, api } from './store'
-import { current, day, grades, previews, note, uid, type Card } from '../shared/core'
+import { type CardSource, current, day, grades, previews, note, uid, type Card } from '../shared/core'
 import { Pin, Modal, url, title } from './ui'
 export function Review() {
   const r = s.session,
@@ -37,7 +37,7 @@ export function Review() {
       {c ? (
         <>
           <div className="progress">
-            {r.queue.map((id, i) => (
+            {r.queue.map((id: string, i: number) => (
               <i className={i <= r.pos ? 'filled' : ''} key={id} />
             ))}
           </div>
@@ -84,7 +84,7 @@ function Question({ c }: { c: Card }) {
             <small>Answer</small>
             <p>{c.answer}</p>
             {feedback && <p>{feedback}</p>}
-            {c.sources.map((x, index) => {
+            {c.sources.map((x: CardSource, index: number) => {
               const n = note(s, x.id)!
               return (
                 <Link
@@ -106,7 +106,7 @@ function Question({ c }: { c: Card }) {
             <textarea
               placeholder="Recall in your own words (optional)"
               value={text}
-              onChange={(e) => set(e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => set(e.target.value)}
             />
             <button
               className="primary"
@@ -127,7 +127,7 @@ function Question({ c }: { c: Card }) {
         <>
           <strong>How well did you remember?</strong>
           <div className="grades">
-            {previews(c).map((p, i) => (
+            {previews(c).map((p: ReturnType<typeof previews>[number], i: number) => (
               <button key={i} onClick={() => grade(i + 1)}>
                 {grades[i]}
                 <span>{p.label}</span>

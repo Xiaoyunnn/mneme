@@ -16,10 +16,10 @@ for (const name of ['Today', 'Library', 'Phone', 'Review']) {
   const width = mobile ? 360 : 700,
     height = mobile ? 779 : 467
   const panels = await Promise.all(
-    [reference, sharp('screens/' + name + '.png')].map((x) => x.resize(width, height).toBuffer()),
+    [reference, sharp('screens/' + name + '.png')].map(/** @param {import('sharp').Sharp} x */ (x) => x.resize(width, height).toBuffer()),
   )
   await sharp({ create: { width: width * 2 + 8, height, channels: 3, background: '#ccd8d5' } })
-    .composite(panels.map((input, i) => ({ input, left: (width + 8) * i, top: 0 })))
+    .composite(panels.map(/** @param {Buffer} input @param {number} i */ (input, i) => ({ input, left: (width + 8) * i, top: 0 })))
     .png()
     .toFile('screens/compare-' + name + '.png')
 }

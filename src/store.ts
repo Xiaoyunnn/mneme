@@ -1,6 +1,20 @@
 import { get, set, del } from 'idb-keyval'
 import { createClient } from '@supabase/supabase-js'
-import { apply, empty, uid, type Envelope, type Op, type State, type Asset, day } from '../shared/core'
+import {
+  type Note,
+  type Card,
+  type Capture,
+  type CardSource,
+  type Extract,
+  apply,
+  empty,
+  uid,
+  type Envelope,
+  type Op,
+  type State,
+  type Asset,
+  day,
+} from '../shared/core'
 declare const __DEMO__: boolean
 export const demo = __DEMO__ && ['localhost', '127.0.0.1'].includes(location.hostname)
 const url = import.meta.env.VITE_SUPABASE_URL,
@@ -37,10 +51,10 @@ export const subscribe = (fn: () => void) => {
   }
 }
 export const snapshot = () => serial
-export function notify(error = '') {
+export function notify(error: string = '') {
   issue = error
   serial++
-  listeners.forEach((fn) => fn())
+  listeners.forEach((fn: () => void) => fn())
 }
 export async function api<T = State>(action: string, data: unknown = {}): Promise<T> {
   if (demo) throw Error('Connect a local Supabase stack to use server integrations.')
@@ -67,16 +81,16 @@ function cached() {
   for (const { action } of queue) {
     if ('id' in action) ids.add(action.id)
   }
-  for (const n of [...state.notes].sort((a, b) => b.at - a.at).slice(0, 15)) ids.add(n.id)
-  const notes = state.notes.filter((n) => n.pin || ids.has(n.id))
-  const noteIds = new Set(notes.map((n) => n.id))
-  const captures = new Set(notes.flatMap((n) => n.captures))
+  for (const n of [...state.notes].sort((a: Note, b: Note) => b.at - a.at).slice(0, 15)) ids.add(n.id)
+  const notes = state.notes.filter((n: Note) => n.pin || ids.has(n.id))
+  const noteIds = new Set(notes.map((n: Note) => n.id))
+  const captures = new Set(notes.flatMap((n: Note) => n.captures))
   return {
     ...state,
     notes,
-    extracts: state.extracts?.filter((x) => captures.has(x.capture)),
-    captures: state.captures.filter((x) => captures.has(x.id)),
-    cards: state.cards.filter((c) => c.sources.every((x) => noteIds.has(x.id))),
+    extracts: state.extracts?.filter((x: Extract) => captures.has(x.capture)),
+    captures: state.captures.filter((x: Capture) => captures.has(x.id)),
+    cards: state.cards.filter((c: Card) => c.sources.every((x: CardSource) => noteIds.has(x.id))),
     suggestions: [],
   }
 }
@@ -107,7 +121,7 @@ export async function logout() {
   )
     return
   for (const n of state.notes) sessionStorage.removeItem('editor:' + n.id)
-  for (const k of Object.keys(sessionStorage).filter((k) => k.startsWith(space() + ':')))
+  for (const k of Object.keys(sessionStorage).filter((k: string) => k.startsWith(space() + ':')))
     sessionStorage.removeItem(k)
   sessionStorage.removeItem('new-note')
   queue = []
@@ -142,7 +156,7 @@ export function send(action: Op, afterPersist?: () => void) {
       .then(async () => {
         if (__DEMO__ && demo && deleting) {
           const { removedAssets } = await import('../shared/portable')
-          await Promise.all(removedAssets(before, after).map((id) => del(id)))
+          await Promise.all(removedAssets(before, after).map((id: string) => del(id)))
         }
         afterPersist?.()
         notify()
@@ -204,15 +218,15 @@ export async function sync() {
   }
 }
 export function resolveConflict(key: string) {
-  conflicts = conflicts.filter((q) => q.key !== key)
+  conflicts = conflicts.filter((q: Envelope) => q.key !== key)
   void persist()
   void sync()
   notify()
 }
-export async function upload(file: File, name = file.name, id = uid()) {
+export async function upload(file: File, name: string = file.name, id: string = uid()) {
   if (!file.size || file.size > 4000000) throw Error('Choose a nonempty file up to 4 MB')
   const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
-  const signature = (...prefix: number[]) => prefix.every((b, i) => bytes[i] === b)
+  const signature = (...prefix: number[]) => prefix.every((b: number, i: number) => bytes[i] === b)
   if (!(
     (file.type === 'image/jpeg' && signature(255, 216, 255)) ||
     (file.type === 'image/png' && signature(137, 80, 78, 71, 13, 10, 26, 10)) ||
@@ -269,7 +283,7 @@ export async function init() {
     const cache = trusted ? await get(space()) : null
     if (cache) {
       ;({ state, queue, conflicts, name, zone } = cache)
-      for (const k of Object.keys(sessionStorage).filter((k) => k.startsWith(journal()))) {
+      for (const k of Object.keys(sessionStorage).filter((k: string) => k.startsWith(journal()))) {
         const item = JSON.parse(sessionStorage.getItem(k)!)
         if (!state.seen.includes(item.key)) {
           try {
@@ -302,7 +316,7 @@ export async function init() {
       }
     }, 30000)
     for (const evt of ['focus', 'online', 'offline']) window.addEventListener(evt, () => void sync())
-    window.addEventListener('beforeunload', (e) => {
+    window.addEventListener('beforeunload', (e: BeforeUnloadEvent) => {
       if (!trusted && queue.length) e.preventDefault()
     })
   } catch (e) {

@@ -1,3 +1,4 @@
+import type { ImportRow } from '../shared/portable'
 import { FileField, Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
 import { useState } from 'react'
@@ -47,13 +48,13 @@ export function Portable() {
       <FileField
         label="Preview vault ZIP"
         accept=".zip"
-        onFiles={([file]) => {
+        onFiles={([file]: File[]) => {
           if (file) void attempt(() => load(file))
         }}
       />
       {preview && (
         <form
-          onSubmit={(e) => {
+          onSubmit={(e: React.SubmitEvent<HTMLFormElement>) => {
             e.preventDefault()
             if (importing) return
             setImporting(true)
@@ -64,7 +65,7 @@ export function Portable() {
           <strong>
             {preview.rows.length} notes · {preview.ignored.length} excluded
           </strong>
-          {preview.rows.map((row) => (
+          {preview.rows.map((row: ImportRow) => (
             <label key={row.data.path}>
               {row.data.path}{' '}
               {row.duplicate
@@ -99,8 +100,8 @@ export function Portable() {
           Export JSON backup
         </button>
       </div>
-      <FileField label="Restore JSON" accept=".json" onFiles={([file]) => choose(file)} />
-      <FileField label="Companion ZIP" accept=".zip" onFiles={([file]) => select(file)} />
+      <FileField label="Restore JSON" accept=".json" onFiles={([file]: File[]) => choose(file)} />
+      <FileField label="Companion ZIP" accept=".zip" onFiles={([file]: File[]) => select(file)} />
       <AsyncButton onAction={() => attempt(restore)}>Restore backup</AsyncButton>
       <p role="status">{message}</p>
       <div className="backup-actions">

@@ -14,7 +14,11 @@ export function Checkbox({
 }) {
   return (
     <label className={className}>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.currentTarget.checked)} />
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.currentTarget.checked)}
+      />
       {label}
     </label>
   )
@@ -29,7 +33,7 @@ export function Select({
     <span className="select-field">
       <select {...props}>
         {children}
-        {options?.map((option) => (
+        {options?.map((option: string) => (
           <option key={option}>{option}</option>
         ))}
       </select>
@@ -41,7 +45,7 @@ export function Select({
 function parseList(text: string) {
   return text
     .split(',')
-    .map((item) => item.trim())
+    .map((item: string) => item.trim())
     .filter(Boolean)
 }
 
@@ -61,8 +65,10 @@ export function CommaListField({
       {label}
       <input
         defaultValue={values.join(', ')}
-        onChange={(e) => onChange?.(parseList(e.currentTarget.value))}
-        onBlur={(e) => onBlur?.(parseList(e.currentTarget.value))}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+          onChange?.(parseList(e.currentTarget.value))
+        }
+        onBlur={(e: React.FocusEvent<HTMLInputElement>) => onBlur?.(parseList(e.currentTarget.value))}
       />
     </label>
   )
@@ -89,7 +95,7 @@ export function FileField({
           aria-label={label}
           accept={accept}
           multiple={multiple}
-          onChange={(e) => {
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
             const files = Array.from(e.currentTarget.files ?? [])
             setName(files.length > 1 ? `${files.length} files selected` : (files[0]?.name ?? ''))
             onFiles(files)

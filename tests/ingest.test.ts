@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PDFDocument, createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas'
-import { allowed, empty, draft, uid, dispatch, note, resolve, schema, type State, type Asset } from '../shared/core'
+import {
+  type StoredAsset,
+  allowed,
+  empty,
+  draft,
+  uid,
+  dispatch,
+  note,
+  resolve,
+  schema,
+  type State,
+  type Asset,
+} from '../shared/core'
 import { assets, pack } from '../shared/portable'
 import { prepare } from '../scripts/initial-import'
 import { article } from '../server/extract/web'
@@ -42,7 +54,7 @@ function fixture(initial: State) {
       objects.set(path, b)
       return {}
     },
-    remove: async (paths: string[]) => paths.forEach((p) => objects.delete(p)),
+    remove: async (paths: string[]) => paths.forEach((p: string) => objects.delete(p)),
   }
   const db = {
     storage: { from: () => storage },
@@ -109,7 +121,7 @@ test('article extraction keeps bilingual evidence, handles redirects and rejects
   let count = 0
   const data = await article(
     sampleUrl,
-    async (url, address) => {
+    async (url: URL, address: string) => {
       assert.equal(address, '93.184.216.34')
       if (!count++) return { redirect: '/story' }
       assert.equal(url.pathname, '/story')
@@ -187,7 +199,10 @@ test('only eligible captures opt in, edited notes and Obsidian imports are prese
     return { text: 'Synthetic', url: sampleUrl, title: 'Stale' }
   }).then(
     () => assert.fail('Stale request'),
-    (e) => assert.match(e.message, /changed/),
+    (e: unknown) => {
+      assert(e instanceof Error)
+      assert.match(e.message, /changed/)
+    },
   )
   assert.equal(f.state.notes[0].body, 'Edited')
   assert.equal(f.objects.size, 0)
@@ -209,7 +224,7 @@ test('article is versioned and backed up separately even when AI is disabled', a
   assert.match(f.state.notes[0].body, /Full text/)
   const zip = await pack(
     f.state,
-    async (a) => new Blob([new Uint8Array(f.objects.get('owner/' + a.id)!)]),
+    async (a: StoredAsset) => new Blob([new Uint8Array(f.objects.get('owner/' + a.id)!)]),
   )
   const bundle = prepare(Buffer.from(JSON.stringify({ version: 1, state: f.state })), Buffer.from(zip))
   assert.equal(bundle.attachments[0].bytes.toString(), text.trim())
@@ -230,7 +245,7 @@ test('long articles use checkpointed metered sections before organization', asyn
   const task = f.work[0].payload as AIJob
   const next = await processAI(f.store, task, provider({ digest: 'First part' }))
   assert(next?.digest)
-  await processAI(f.store, next, async (body, embedding) => {
+  await processAI(f.store, next, async (body: object, embedding: boolean) => {
     if (JSON.stringify((body as { messages: unknown[] }).messages[1]).includes('section-only'))
       return provider({ digest: 'Last part' })(body, embedding)
     assert.match(JSON.stringify(body), /First part/)
@@ -279,7 +294,7 @@ test('mixed PDF keeps page references and OCR checkpoints with a verified image 
   await assert.rejects(processExtraction(f.store, task, model), /pricing/)
   assert.equal(f.reservations.length, 0)
   f.price.vision_max_tokens = 5000
-  const next = await processExtraction(f.store, task, async (body, b) => {
+  const next = await processExtraction(f.store, task, async (body: object, b: boolean) => {
     assert.match(JSON.stringify(body), /data:image\/jpeg;base64/)
     return model(body, b)
   })
@@ -297,7 +312,9 @@ test('Telegram confirms Inbox saves without AI or completion notices and links t
   s.prefs.telegram = true
   for (const text of ['一个想法', '/save A thought']) {
     const work: Work[] = []
-    const update = { update_id: 1, message: { date: 123, text } } as unknown as Parameters<typeof receive>[1]
+    const update = { update_id: 1, message: { date: 123, text } } as unknown as Parameters<
+      typeof receive
+    >[1]
     const f = fixture(receive(s, update, work, 'bot'))
     const replies: string[] = []
     const api = {
@@ -446,13 +463,13 @@ test('index jobs resume after interruption, limit each claim and search only aft
       return f.store.rpc(fn, args)
     },
   } as unknown as Store
-  const embed: Provider = async (_, embedding) => {
+  const embed: Provider = async (_: object, embedding: boolean) => {
     assert(embedding)
     return { value: Array(1536).fill(writes.length + 1), i: 4, c: 0, u: 0, r: 0 }
   }
   let saved = task
   await assert.rejects(
-    processAI(store, task, embed, async (step, payload) => {
+    processAI(store, task, embed, async (step: string, payload: unknown) => {
       if (payload) {
         saved = payload as AIJob
         assert.equal(step, 'Indexed 1 of 6 passages')
@@ -475,7 +492,9 @@ test('index jobs resume after interruption, limit each claim and search only aft
 })
 
 test('historical classification meters a type-only revision and keeps the original intact', async () => {
-  const s = capture('---\nowner: synthetic\n---\n我们决定迁移。\n' + '说明'.repeat(5000) + '\nDecision made')
+  const s = capture(
+    '---\nowner: synthetic\n---\n我们决定迁移。\n' + '说明'.repeat(5000) + '\nDecision made',
+  )
   Object.assign(s.prefs, { classify: true, organize: false, index: true, cards: true })
   const n = s.notes[0]
   n.path = 'Example/迁移.md'
@@ -483,7 +502,7 @@ test('historical classification meters a type-only revision and keeps the origin
   n.aliases = ['示例']
   const f = fixture(s)
   const task: AIJob = { f: 'classify', ids: [n.id], versions: [n.v], epoch: s.epoch, advanced: false }
-  await processAI(f.store, task, async (body, embedding) => {
+  await processAI(f.store, task, async (body: object, embedding: boolean) => {
     assert(!embedding)
     const request = body as { model: string; messages: { content: string }[] }
     assert.equal(request.model, routes.light)
@@ -498,7 +517,18 @@ test('historical classification meters a type-only revision and keeps the origin
   assert.equal(next.type, 'Decision')
   assert.equal(next.history.at(-1)?.type, 'Knowledge')
   assert.equal(next.author, 'AI classification')
-  for (const field of ['body', 'title', 'folder', 'tags', 'aliases', 'files', 'path', 'policy', 'links', 'allow'] as const)
+  for (const field of [
+    'body',
+    'title',
+    'folder',
+    'tags',
+    'aliases',
+    'files',
+    'path',
+    'policy',
+    'links',
+    'allow',
+  ] as const)
     assert.deepEqual(next[field], n[field])
   assert.deepEqual(f.state.captures, s.captures)
   assert.equal(f.work.length, 0)
@@ -572,7 +602,7 @@ test('a metered Wiki creation shares raw captures, keeps stable citations and re
   assert.deepEqual(f.state.captures, s.captures)
   assert.deepEqual(article.links, [original.id])
   assert.deepEqual(
-    f.reservations.map((r) => r.f),
+    f.reservations.map((r: { f: string; bound: number }) => r.f),
     ['organize', 'wiki'],
   )
   assert.equal(f.work.length, 1)
@@ -611,7 +641,7 @@ test('one capture updates multiple Wiki sections, preserving later sections, sou
   const [hidden, a, b] = state.notes
   hidden.allow = false
   const f = fixture(state)
-  await processAI(f.store, task, async (request, embedding) => {
+  await processAI(f.store, task, async (request: object, embedding: boolean) => {
     assert(!JSON.stringify(request).includes(hidden.id))
     assert.match(JSON.stringify(request), /wikiTitle/)
     return provider({ ...organized, candidate: a.id, related: [a.id, b.id, hidden.id] })(

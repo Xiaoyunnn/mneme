@@ -14,7 +14,7 @@ export const types = ['Recognition', 'Recall', 'Understanding', 'Application', '
 export type Kind = (typeof types)[number]
 export const weights = [2, 5, 5, 5, 3]
 export const uid = (): string => crypto.randomUUID()
-export const day = (now = Date.now(), timeZone = 'Asia/Singapore') =>
+export const day = (now: number = Date.now(), timeZone: string = 'Asia/Singapore') =>
   new Date(now).toLocaleDateString('sv-SE', { timeZone })
 export const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 const str = z.string(),
@@ -43,13 +43,13 @@ export const draftSchema = z.object({
 })
 export type Draft = z.infer<typeof draftSchema>
 export const hasNoteContent = (data: Draft) => !!data.title.trim() && !!data.body.trim()
-export function draft(body = '', folder = 'Inbox'): Draft {
+export function draft(body: string = '', folder: string = 'Inbox'): Draft {
   return {
     title: body.split('\n')[0].replace(/^#+ */, '').slice(0, 65),
     body,
     folder,
     type: 'Knowledge',
-    tags: [...body.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((x) => x[1]),
+    tags: [...body.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((x: RegExpExecArray) => x[1]),
     aliases: [],
     allow: !/#private\b/i.test(body),
     policy: 'Selective',
@@ -69,6 +69,7 @@ const noteSchema = version.extend({
   derived: flag.optional(),
 })
 export type Note = z.infer<typeof noteSchema>
+export type CardSource = z.infer<typeof source>
 const source = z.object({ id, v: num, quote: str.min(1) })
 export const cardInput = z.object({
   question: str.trim().min(1).max(3000),
@@ -124,6 +125,7 @@ export const settings = z.object({
   language: str.max(40),
 })
 export type Settings = z.infer<typeof settings>
+export type Capture = z.infer<typeof capture>
 const capture = z.object({
   id,
   raw: str,
@@ -221,7 +223,11 @@ export const operation = z.discriminatedUnion('op', [
       derivedFrom: z.object({ id, v: num }).optional(),
     })
     // A new editor note needs both fields. Captures and imports supply their own source.
-    .refine((a) => a.v !== 0 || !!a.source || hasNoteContent(a.data), 'Enter a title and body.'),
+    .refine(
+      (a: { v: number; source?: string; data: Draft }) =>
+        a.v !== 0 || !!a.source || hasNoteContent(a.data),
+      'Enter a title and body.',
+    ),
   z.object({ op: z.literal('setType'), id, v: num, type: z.enum(kinds) }),
   z.object({ op: z.literal('status'), id, v: num, status: noteSchema.shape.status }),
   z.object({ op: z.literal('delete'), id, v: num }),
@@ -252,48 +258,51 @@ export const operation = z.discriminatedUnion('op', [
 export type Op = z.infer<typeof operation>
 export const envelope = z.object({ key: id, action: operation })
 export type Envelope = z.infer<typeof envelope>
-export const note = (s: State, id: string) => s.notes.find((n) => n.id === id)
+export const note = (s: State, id: string) => s.notes.find((n: Note) => n.id === id)
 export const active = (n: Note) => n.status === 'active'
 export function collectionNames(s: State) {
-  const folders = s.notes.filter((n) => n.status !== 'trash').map((n) => n.folder)
+  const folders = s.notes.filter((n: Note) => n.status !== 'trash').map((n: Note) => n.folder)
   return [...new Set([...folders, ...s.prefs.folders])].filter(Boolean)
 }
 export const inCollection = (name: string, root: string) => name === root || name.startsWith(root + '/')
 export function collectionDeletion(s: State, from: string) {
-  const members = s.notes.filter((n) => inCollection(n.folder, from))
-  const versions = Object.fromEntries(members.map((n) => [n.id, n.v]))
+  const members = s.notes.filter((n: Note) => inCollection(n.folder, from))
+  const versions = Object.fromEntries(members.map((n: Note) => [n.id, n.v]))
   return { op: 'collection', from, to: null, versions, permanent: true } as const
 }
-const excluded = (blocked: string[], folder: string) => blocked.some((f) => inCollection(folder, f))
+const excluded = (blocked: string[], folder: string) =>
+  blocked.some((f: string) => inCollection(folder, f))
 const shareable = (s: State, n: Note) =>
   n.allow &&
   !excluded(s.prefs.blocked, n.folder) &&
   !/#private\b/i.test(n.body) &&
-  !n.tags.some((t) => t.toLowerCase() === 'private')
+  !n.tags.some((t: string) => t.toLowerCase() === 'private')
 export const allowed = (s: State, n?: Note): n is Note =>
   !!n &&
   active(n) &&
   shareable(s, n) &&
-  n.captures.every((id) => {
+  n.captures.every((id: string) => {
     if (n.id === id) return true
     const source = note(s, id)
     if (!source)
-      return s.captures.some((x) => x.id === id && x.source === 'Obsidian' && !/#private\b/i.test(x.raw))
+      return s.captures.some(
+        (x: Capture) => x.id === id && x.source === 'Obsidian' && !/#private\b/i.test(x.raw),
+      )
     return (
       shareable(s, source) &&
       (active(source) || (source.merged === n.id && source.status === 'archived'))
     )
   })
 export function classificationCandidates(s: State, includeOtherTypes: boolean) {
-  return s.notes.filter((n) =>
-    (includeOtherTypes || n.type === 'Knowledge') && allowed(s, n) && hasNoteContent(n),
+  return s.notes.filter(
+    (n: Note) => (includeOtherTypes || n.type === 'Knowledge') && allowed(s, n) && hasNoteContent(n),
   )
 }
-export const older = (s: State, now = Date.now()) =>
-  s.notes.filter((n) => allowed(s, n) && now - n.created >= 86400000)
-export function randomNote(s: State, now = Date.now(), last = s.last) {
+export const older = (s: State, now: number = Date.now()) =>
+  s.notes.filter((n: Note) => allowed(s, n) && now - n.created >= 86400000)
+export function randomNote(s: State, now: number = Date.now(), last: string = s.last) {
   const pool = older(s, now),
-    choices = pool.length > 1 ? pool.filter((n) => n.id !== last) : pool
+    choices = pool.length > 1 ? pool.filter((n: Note) => n.id !== last) : pool
   return choices[Math.floor(Math.random() * choices.length)]
 }
 export const searchText = (n: Draft) => [n.title, ...n.aliases, ...n.tags, n.body].join('\n')
@@ -302,11 +311,13 @@ export function resolve(s: State, name: string) {
   const key = normalize(name.split(/[|#]/)[0].replace(/\.md$/i, ''))
   const target = /^mneme:([0-9a-f-]{36})$/.exec(key)?.[1]
   const candidates = s.notes.filter(
-    (n) =>
+    (n: Note) =>
       n.status !== 'trash' &&
       (target
         ? n.id === target
-        : [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some((t) => t && normalize(t) === key)),
+        : [n.title, n.path.replace(/\.md$/i, ''), ...n.aliases].some(
+            (t: string) => t && normalize(t) === key,
+          )),
   )
   let n = candidates.length === 1 ? candidates[0] : undefined
   for (let i = 0; n?.merged && i < s.notes.length; i++) n = note(s, n.merged)
@@ -314,46 +325,49 @@ export function resolve(s: State, name: string) {
 }
 export function related(s: State, n: Note) {
   return s.notes.filter(
-    (m) => active(m) && m !== n && (n.links.includes(m.id) || m.links.includes(n.id)),
+    (m: Note) => active(m) && m !== n && (n.links.includes(m.id) || m.links.includes(n.id)),
   )
 }
 export function balance(history: Kind[], choices: readonly Kind[] = types) {
   const block = history.slice(history.length - (history.length % 20))
   function deficit(t: Kind) {
-    return weights[types.indexOf(t)] * (block.length + 1) - 20 * block.filter((k) => k === t).length
+    return (
+      weights[types.indexOf(t)] * (block.length + 1) - 20 * block.filter((k: Kind) => k === t).length
+    )
   }
   return types
-    .filter((t) => choices.includes(t))
+    .filter((t: Kind) => choices.includes(t))
     .sort(
-      (a, b) => deficit(b) - deficit(a) || Number(b === 'Understanding') - Number(a === 'Understanding'),
+      (a: Kind, b: Kind) =>
+        deficit(b) - deficit(a) || Number(b === 'Understanding') - Number(a === 'Understanding'),
     )[0]
 }
 export function eligible(s: State, c: Card) {
   return (
     !c.suspended &&
     !c.stale &&
-    c.sources.every((x) => {
+    c.sources.every((x: CardSource) => {
       const n = note(s, x.id)
       return allowed(s, n) && n.policy !== 'Never' && n.v === x.v && n.body.includes(x.quote)
     })
   )
 }
-export function select(s: State, now = Date.now(), extra = false) {
+export function select(s: State, now: number = Date.now(), extra: boolean = false) {
   const pool = s.cards.filter(
-    (c) => eligible(s, c) && (extra || !c.memory || Date.parse(c.memory.due) <= now),
+    (c: Card) => eligible(s, c) && (extra || !c.memory || Date.parse(c.memory.due) <= now),
   )
   const hist = [...s.shown],
     ids: string[] = []
   while (pool.length && ids.length < s.prefs.limit) {
     const urgency = (c: Card) => (c.memory ? Date.parse(c.memory.due) : Infinity)
-    pool.sort((a, b) => urgency(a) - urgency(b))
+    pool.sort((a: Card, b: Card) => urgency(a) - urgency(b))
     const type = balance(
       hist,
-      pool.filter((c) => urgency(c) === urgency(pool[0])).map((c) => c.type),
+      pool.filter((c: Card) => urgency(c) === urgency(pool[0])).map((c: Card) => c.type),
     )
     ids.push(
       pool.splice(
-        pool.findIndex((c) => c.type === type),
+        pool.findIndex((c: Card) => c.type === type),
         1,
       )[0].id,
     )
@@ -362,16 +376,18 @@ export function select(s: State, now = Date.now(), extra = false) {
   return ids
 }
 export const current = (s: State) =>
-  s.cards.find((c) => c.id === s.session?.queue[s.session.pos] && eligible(s, c))
-export function pending(s: State, now = Date.now(), tz?: string) {
+  s.cards.find((c: Card) => c.id === s.session?.queue[s.session.pos] && eligible(s, c))
+export function pending(s: State, now: number = Date.now(), tz?: string) {
   const r = s.session
   return r?.date === day(now, tz)
-    ? r.queue.slice(r.pos).filter((id) => s.cards.some((c) => c.id === id && eligible(s, c)))
+    ? r.queue
+        .slice(r.pos)
+        .filter((id: string) => s.cards.some((c: Card) => c.id === id && eligible(s, c)))
     : select(s, now)
 }
 export const grades = ['Again', 'Hard', 'Good', 'Easy']
 const scheduler = fsrs({ enable_fuzz: false })
-export function previews(c: Card, now = Date.now()) {
+export function previews(c: Card, now: number = Date.now()) {
   const data = c.memory
     ? {
         ...c.memory,
@@ -380,7 +396,7 @@ export function previews(c: Card, now = Date.now()) {
         last_review: c.memory.last_review ? new Date(c.memory.last_review) : undefined,
       }
     : createEmptyCard(new Date(now))
-  return ([1, 2, 3, 4] as const).map((i) => {
+  return ([1, 2, 3, 4] as const).map((i: 1 | 2 | 3 | 4) => {
     const next = scheduler.next(data, new Date(now), i)
     const mins = Math.max(1, Math.round((next.card.due.getTime() - now) / 60000))
     return {
@@ -394,10 +410,13 @@ export function previews(c: Card, now = Date.now()) {
     }
   })
 }
-function check(value: unknown, msg = 'Conflict – refresh and compare both versions'): asserts value {
+function check(
+  value: unknown,
+  msg: string = 'Conflict – refresh and compare both versions',
+): asserts value {
   if (!value) throw Error(msg)
 }
-function revise(n: Note, data: Draft, author: string, now: number, refs = n.captures) {
+function revise(n: Note, data: Draft, author: string, now: number, refs: string[] = n.captures) {
   n.history.push(version.parse(n))
   const aliases = [...data.aliases]
   if (n.title && n.title !== data.title && !aliases.includes(n.title)) aliases.push(n.title)
@@ -407,12 +426,12 @@ function revise(n: Note, data: Draft, author: string, now: number, refs = n.capt
 // aliases, without carrying a link over to a future note with the same name.
 function removeNotes(s: State, ids: Set<string>, author: string, now: number) {
   if (!ids.size) return
-  const remaining = s.notes.filter((n) => !ids.has(n.id))
+  const remaining = s.notes.filter((n: Note) => !ids.has(n.id))
   const retained = new Set<string>()
   for (const n of remaining) {
     const body = n.body.replace(
       /(```[\s\S]*?```|`[^`\n]*`)|(?<!!)\[\[([^\]]+)\]\]/g,
-      (original, code, name: string) => {
+      (original: string, code: string | undefined, name: string) => {
         if (code) return original
         const target = resolve(s, name)
         if (!target || !ids.has(target.id)) return original
@@ -420,34 +439,34 @@ function removeNotes(s: State, ids: Set<string>, author: string, now: number) {
         return alias || title
       },
     )
-    const captures = n.captures.filter((id) => !ids.has(id))
+    const captures = n.captures.filter((id: string) => !ids.has(id))
     if (body !== n.body || captures.length !== n.captures.length) {
       const allow = n.allow && (captures.length === n.captures.length || allowed(s, n))
       revise(n, { ...n, body, allow }, author, now, captures)
     }
-    n.links = n.links.filter((id) => !ids.has(id))
+    n.links = n.links.filter((id: string) => !ids.has(id))
     if (n.merged && ids.has(n.merged)) delete n.merged
-    for (const v of n.history) v.captures = v.captures.filter((id) => !ids.has(id))
+    for (const v of n.history) v.captures = v.captures.filter((id: string) => !ids.has(id))
     for (const id of captures) retained.add(id)
   }
   s.notes = remaining
-  s.captures = s.captures.filter((x) => retained.has(x.id))
-  if (s.extracts) s.extracts = s.extracts.filter((x) => retained.has(x.capture))
-  s.dismissed = s.dismissed.filter((pair) => !pair.split(',').some((id) => ids.has(id)))
+  s.captures = s.captures.filter((x: Capture) => retained.has(x.id))
+  if (s.extracts) s.extracts = s.extracts.filter((x: Extract) => retained.has(x.capture))
+  s.dismissed = s.dismissed.filter((pair: string) => !pair.split(',').some((id: string) => ids.has(id)))
   if (ids.has(s.last)) s.last = ''
 
   const deletedCards = new Set<string>()
-  s.cards = s.cards.filter((card) => {
-    if (!card.sources.some((source) => ids.has(source.id))) return true
+  s.cards = s.cards.filter((card: Card) => {
+    if (!card.sources.some((source: CardSource) => ids.has(source.id))) return true
     deletedCards.add(card.id)
     return false
   })
-  s.events = s.events.filter((event) => !deletedCards.has(event.card))
+  s.events = s.events.filter((event: State['events'][number]) => !deletedCards.has(event.card))
   if (s.prompt && deletedCards.has(s.prompt.card)) delete s.prompt
   const r = s.session
   if (r) {
-    r.pos -= r.queue.slice(0, r.pos).filter((id) => deletedCards.has(id)).length
-    r.queue = r.queue.filter((id) => !deletedCards.has(id))
+    r.pos -= r.queue.slice(0, r.pos).filter((id: string) => deletedCards.has(id)).length
+    r.queue = r.queue.filter((id: string) => !deletedCards.has(id))
   }
 }
 
@@ -458,14 +477,14 @@ export function collectionProblem(s: State, from: string | null, to: string | nu
   if (from && !names.includes(from)) return 'This collection no longer exists.'
   if (to === null) return from ? undefined : 'Choose a collection.'
   if (!to.trim()) return 'Enter a collection name.'
-  if (to.split('/').some((part) => !part.trim() || ['.', '..'].includes(part.trim())))
+  if (to.split('/').some((part: string) => !part.trim() || ['.', '..'].includes(part.trim())))
     return 'Name each collection in the path.'
   if (normalize(to) === 'inbox') return 'Inbox is the default collection.'
   if (from && inCollection(normalize(to), normalize(from)) && normalize(from) !== normalize(to))
     return 'Choose a name outside this collection.'
   if (!from && s.prefs.folders.length >= 200) return 'The collection limit has been reached.'
-  const existing = new Set(names.filter((f) => !from || !inCollection(f, from)).map(normalize))
-  const moving = from ? names.filter((f) => inCollection(f, from)) : ['']
+  const existing = new Set(names.filter((f: string) => !from || !inCollection(f, from)).map(normalize))
+  const moving = from ? names.filter((f: string) => inCollection(f, from)) : ['']
   for (const f of moving) {
     const next = to + f.slice(from?.length ?? 0)
     if (next.length > 300) return 'A resulting collection name exceeds 300 characters.'
@@ -475,15 +494,15 @@ export function collectionProblem(s: State, from: string | null, to: string | nu
 export function apply(
   state: State,
   env: Envelope,
-  now = Date.now(),
-  author = 'You',
+  now: number = Date.now(),
+  author: string = 'You',
   tz?: string,
 ): State {
   const { action: a, key } = envelope.parse(env)
   if (state.seen.includes(key)) return state
   const s = structuredClone(state),
     n = 'id' in a ? note(s, a.id) : undefined,
-    c = s.cards.find((x) => 'id' in a && x.id === a.id)
+    c = s.cards.find((x: Card) => 'id' in a && x.id === a.id)
   s.seen.push(key)
   const old = s.session?.queue[s.session.pos]
   switch (a.op) {
@@ -562,8 +581,7 @@ export function apply(
       revise(n, { ...n, type: a.type }, author, now)
       // The evidence hasn't changed. Preserve existing matches and review progress.
       for (const card of s.cards)
-        for (const ref of card.sources)
-          if (ref.id === n.id && ref.v === a.v) ref.v = n.v
+        for (const ref of card.sources) if (ref.id === n.id && ref.v === a.v) ref.v = n.v
       for (const pair of s.suggestions) {
         if (pair.a === n.id && pair.av === a.v) pair.av = n.v
         if (pair.b === n.id && pair.bv === a.v) pair.bv = n.v
@@ -586,7 +604,7 @@ export function apply(
           a.permanent &&
             expected &&
             Object.keys(current).length === Object.keys(expected).length &&
-            Object.entries(current).every(([id, v]) => expected[id] === v),
+            Object.entries(current).every(([id, v]: [string, number]) => expected[id] === v),
           'Conflict – review the collection before deleting it.',
         )
         // Check merged-source permissions before removing the collection exclusions.
@@ -651,7 +669,7 @@ export function apply(
           revise(m, m, author, now)
           m.merged = n.id
           m.status = 'archived'
-          for (const x of s.notes) x.links = x.links.map((i) => (i === m.id ? n.id : i))
+          for (const x of s.notes) x.links = x.links.map((i: string) => (i === m.id ? n.id : i))
         }
       }
       break
@@ -676,7 +694,7 @@ export function apply(
           'organizeManual',
           'notifyCapture',
         ].some(
-          (k) =>
+          (k: string) =>
             JSON.stringify(s.prefs[k as keyof Settings]) !== JSON.stringify(a.data[k as keyof Settings]),
         )
       )
@@ -695,7 +713,7 @@ export function apply(
         suspended: false,
       }
       check(eligible(s, next), 'Check source permissions, passages and review policy')
-      check(new Set(next.sources.map((x) => x.id)).size === next.sources.length)
+      check(new Set(next.sources.map((x: CardSource) => x.id)).size === next.sources.length)
       if (c) Object.assign(c, next)
       else {
         s.cards.push(next)
@@ -753,8 +771,8 @@ export function apply(
         } else x.v = m.v
       }
     s.suggestions = s.suggestions.filter(
-      (p) =>
-        [p.a, p.b].every((i) => allowed(s, note(s, i))) &&
+      (p: State['suggestions'][number]) =>
+        [p.a, p.b].every((i: string) => allowed(s, note(s, i))) &&
         note(s, p.a)?.v === p.av &&
         note(s, p.b)?.v === p.bv &&
         !s.dismissed.includes([p.a, p.b].sort().join()),
@@ -768,6 +786,6 @@ export function apply(
   }
   return s
 }
-export function dispatch(s: State, action: Op, at = Date.now()) {
+export function dispatch(s: State, action: Op, at: number = Date.now()) {
   return apply(s, { action, key: uid() }, at)
 }

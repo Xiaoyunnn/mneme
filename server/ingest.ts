@@ -1,6 +1,6 @@
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
-import { allowed, note, uid, type State, type Note, type Extract } from '../shared/core'
+import { type Capture, allowed, note, uid, type State, type Note, type Extract } from '../shared/core'
 import { automatic, change, enabled, files, type Store, type Work } from './db'
 import { meter, type Provider, type Run } from './meter'
 import { analyzeImage, transcribe } from './extract/image'
@@ -35,7 +35,7 @@ export function completion(
     !s.prefs.telegram ||
     !s.prefs.notifyCapture ||
     !allowed(s, n) ||
-    !s.captures.some((c) => c.id === n.id && c.source.startsWith('Telegram'))
+    !s.captures.some((c: Capture) => c.id === n.id && c.source.startsWith('Telegram'))
   )
     return []
   return [
@@ -49,7 +49,7 @@ export function completion(
         stage,
         cmd: 'notice',
         text: '',
-        after: jobs.filter((j) => j.kind === 'ai').map((j) => j.key),
+        after: jobs.filter((j: Work) => j.kind === 'ai').map((j: Work) => j.key),
       },
     },
   ]
@@ -59,16 +59,18 @@ function followup(s: State, n: Note, work: Work[], telegram: boolean, extracted:
   const jobs: Work[] = []
   automatic(s, n, jobs, true)
   if (telegram && s.prefs.notifyCapture) {
-    const organize = jobs.find((j) => j.kind === 'ai' && (j.payload as { f: string }).f === 'organize')
+    const organize = jobs.find(
+      (j: Work) => j.kind === 'ai' && (j.payload as { f: string }).f === 'organize',
+    )
     if (organize) organize.payload = { ...(organize.payload as object), notifyCapture: true }
     else if (extracted) jobs.push(...completion(s, n, 'extracted', jobs))
   }
   work.push(...jobs)
-  return jobs.some((j) => j.kind === 'ai')
+  return jobs.some((j: Work) => j.kind === 'ai')
 }
 
 // Called inside the same CAS transaction as the original capture. No network I/O here.
-export function planCapture(s: State, n: Note, work: Work[], telegram = false) {
+export function planCapture(s: State, n: Note, work: Work[], telegram: boolean = false) {
   if (!allowed(s, n) || n.path || (telegram && !s.prefs.telegram)) return false
   const kind = sourceKind(s, n)
   if (!kind) return followup(s, n, work, telegram, false)
@@ -96,7 +98,7 @@ export function eligibleExtraction(s: State, p: Extraction) {
     n.v !== p.v ||
     s.epoch !== p.epoch ||
     (p.telegram && !s.prefs.telegram) ||
-    s.extracts?.some((x) => x.capture === p.id) ||
+    s.extracts?.some((x: Extract) => x.capture === p.id) ||
     sourceKind(s, n) !== p.kind
   )
     return
@@ -113,7 +115,7 @@ export type ArticleReader = (
   author?: string
   published?: string
 }>
-const fetchArticle: ArticleReader = async (url, guard) => {
+const fetchArticle: ArticleReader = async (url: string, guard: () => Promise<void>) => {
   const { article } = await import('./extract/web')
   return article(url, undefined, undefined, guard)
 }
@@ -122,7 +124,7 @@ export async function processExtraction(
   store: Store,
   p: Extraction,
   provider?: Provider,
-  web = fetchArticle,
+  web: ArticleReader = fetchArticle,
   checkpoint?: Checkpoint,
 ) {
   const { s, rev } = await store.read()
@@ -204,7 +206,7 @@ export async function processExtraction(
     throw Error('Conflict')
   } finally {
     // Never remove an object when the commit succeeded but its response was lost.
-    if (!committed && !(await store.read()).s.extracts?.some((x) => x.file.id === id))
+    if (!committed && !(await store.read()).s.extracts?.some((x: Extract) => x.file.id === id))
       await storage.remove([path])
   }
 }

@@ -1,13 +1,34 @@
 import { removedAssets } from '../../shared/portable'
 import { wake } from '../../server/wake'
 import { z } from 'zod'
-import { uid, allowed, envelope, note, schema, active } from '../../shared/core'
+import {
+  type Note,
+  type Card,
+  type State,
+  uid,
+  allowed,
+  envelope,
+  note,
+  schema,
+  active,
+} from '../../shared/core'
 import { ask, evaluate, search } from '../../server/ai'
 import { meter, limits, routes } from '../../server/meter'
-import { connection, change, env, hash, job, zone, production, enqueue, queueClassification } from '../../server/db'
+import {
+  type Work,
+  connection,
+  change,
+  env,
+  hash,
+  job,
+  zone,
+  production,
+  enqueue,
+  queueClassification,
+} from '../../server/db'
 import { afterWebSave, eligibleExtraction, type Extraction } from '../../server/ingest'
 import { drain } from '../../server/jobs'
-const json = (value: unknown, status = 200) =>
+const json = (value: unknown, status: number = 200) =>
   Response.json(value, { status, headers: { 'cache-control': 'private,no-store' } })
 const input = z.object({
   q: z.string().trim().min(1).max(2000),
@@ -34,7 +55,7 @@ export default async function handler(req: Request) {
       const { action: a, key } = envelope.parse(data)
       try {
         let queued = false
-        const state = await store.mutate((latest, work) => {
+        const state = await store.mutate((latest: State, work: Work[]) => {
           const next = change(latest, a, key)
           if (next !== latest && a.op === 'save')
             afterWebSave(next, note(next, a.id)!, work, a.source, !a.v)
@@ -71,18 +92,22 @@ export default async function handler(req: Request) {
     }
     if (action === 'search')
       return json(
-        (await search(store, s, meter(store, s, rev), input.parse(data).q, false)).map((x) => x.id),
+        (await search(store, s, meter(store, s, rev), input.parse(data).q, false)).map(
+          (x: { id: string; text: string; score: number }) => x.id,
+        ),
       )
     if (action === 'feedback') {
       const { id, text } = z.object({ id: z.uuid(), text: z.string().max(4000) }).parse(data)
-      const c = s.cards.find((c) => c.id === id)
+      const c = s.cards.find((c: Card) => c.id === id)
       if (c) return json(await evaluate(s, c, text, meter(store, s, rev)))
     }
     if (action === 'classifyHistorical') {
-      const { versions, includeOtherTypes } = z.object({
-        versions: z.record(z.uuid(), z.int().positive()),
-        includeOtherTypes: z.boolean(),
-      }).parse(data)
+      const { versions, includeOtherTypes } = z
+        .object({
+          versions: z.record(z.uuid(), z.int().positive()),
+          includeOtherTypes: z.boolean(),
+        })
+        .parse(data)
       const queued = await queueClassification(store, s, versions, includeOtherTypes)
       if (queued) await wake()
       return json({ queued })
@@ -95,8 +120,8 @@ export default async function handler(req: Request) {
           advanced: z.boolean().optional(),
         })
         .parse(data)
-      const notes = ids.map((id) => note(s, id)!)
-      if (!notes.every((n) => allowed(s, n))) return json({ error: 'Check permissions' }, 403)
+      const notes = ids.map((id: string) => note(s, id)!)
+      if (!notes.every((n: Note) => allowed(s, n))) return json({ error: 'Check permissions' }, 403)
       await enqueue(store, job(s, feature, notes, advanced, feature === 'cards' ? uid() : ''))
       await wake()
       return json(true)
@@ -180,13 +205,18 @@ export default async function handler(req: Request) {
         )
         .eq('owner', o)
         .in('status', ['failed', 'ready', 'running'])
+    type ActiveJob = { source: string | null; target: string | null; status: string }
     if (action === 'captureStatus') {
       const id = z.uuid().parse(data.id)
       const { data: jobs, error } = await activeJobs().in('kind', ['ai', 'extract'])
       if (error) throw Error()
-      const current = jobs.filter((j) => j.source === id || j.target === id)
+      const current = jobs.filter((j: ActiveJob) => j.source === id || j.target === id)
       return json(
-        current.some((j) => j.status !== 'failed') ? 'pending' : current.length ? 'failed' : 'complete',
+        current.some((j: ActiveJob) => j.status !== 'failed')
+          ? 'pending'
+          : current.length
+            ? 'failed'
+            : 'complete',
       )
     }
     if (action === 'usage') {

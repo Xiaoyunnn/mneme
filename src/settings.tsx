@@ -16,7 +16,7 @@ import {
   resolveConflict,
   status,
 } from './store'
-import { uid, type Settings as Prefs } from '../shared/core'
+import { type Envelope, uid, type Settings as Prefs } from '../shared/core'
 
 const telegramOptions = [
   ['telegram', 'Telegram access'],
@@ -62,7 +62,7 @@ export default function Settings() {
         key={key}
         label={label}
         checked={!!p[key]}
-        onChange={(checked) => change({ [key]: checked })}
+        onChange={(checked: boolean) => change({ [key]: checked })}
       />
     )
   }
@@ -72,7 +72,7 @@ export default function Settings() {
       <AsyncButton className="soft" onAction={sync}>
         {status} · Sync now
       </AsyncButton>
-      {conflicts.map((x) => (
+      {conflicts.map((x: Envelope) => (
         <div className="stack" key={x.key}>
           <pre>{JSON.stringify(x.action, null, 2)}</pre>
           {x.action.op === 'save' && (
@@ -92,7 +92,11 @@ export default function Settings() {
         className="trusted-device"
         label="Trusted device · offline notes and review"
         checked={trusted}
-        onChange={(checked) => void trust(checked).catch((e) => notify(e.message))}
+        onChange={(checked: boolean) =>
+          void trust(checked).catch((e: unknown) =>
+            notify(e instanceof Error ? e.message : 'Device settings could not be saved.'),
+          )
+        }
       />
       <h2>Review & Telegram</h2>
       <div className="grid grid-cols-2 gap-2">
@@ -101,12 +105,16 @@ export default function Settings() {
           <input
             type="number"
             defaultValue={p.limit}
-            onBlur={(e) => change({ limit: +e.target.value })}
+            onBlur={(e: React.FocusEvent<HTMLInputElement>) => change({ limit: +e.target.value })}
           />
         </label>
         <label>
           Delivery time
-          <input type="time" defaultValue={p.time} onBlur={(e) => change({ time: e.target.value })} />
+          <input
+            type="time"
+            defaultValue={p.time}
+            onBlur={(e: React.FocusEvent<HTMLInputElement>) => change({ time: e.target.value })}
+          />
         </label>
       </div>
       <label>
@@ -114,7 +122,7 @@ export default function Settings() {
         <input
           type="text"
           defaultValue={p.language}
-          onBlur={(e) => change({ language: e.target.value })}
+          onBlur={(e: React.FocusEvent<HTMLInputElement>) => change({ language: e.target.value })}
         />
       </label>
       {telegramOptions.map(renderPreference)}
@@ -137,17 +145,17 @@ export default function Settings() {
       <CommaListField
         label="Excluded collections"
         values={p.blocked}
-        onBlur={(blocked) => change({ blocked })}
+        onBlur={(blocked: string[]) => change({ blocked })}
       />
       {aiOptions.map(renderPreference)}
-      {budgetFields.map(([k, label]) => (
+      {budgetFields.map(([k, label]: (typeof budgetFields)[number]) => (
         <label key={k}>
           {label}
           <input
             type="number"
             step="0.01"
             defaultValue={p[k]}
-            onBlur={(e) => change({ [k]: +e.target.value })}
+            onBlur={(e: React.FocusEvent<HTMLInputElement>) => change({ [k]: +e.target.value })}
           />
         </label>
       ))}

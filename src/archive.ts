@@ -1,4 +1,4 @@
-import { unzipSync } from 'fflate'
+import { type UnzipFileInfo, unzipSync } from 'fflate'
 import { assets, inspect, mime, pack } from '../shared/portable'
 import { schema, uid, type Asset } from '../shared/core'
 import { state as s, send, demo, download, upload, storeFile, api, sync, restoreDemo } from './store'
@@ -56,7 +56,7 @@ export async function restoreVault(contents: string, zip: File) {
   delete next.prefs.notifyCapture
   let size = 0
   const files = unzipSync(new Uint8Array(await zip.arrayBuffer()), {
-    filter: (f) => {
+    filter: (f: UnzipFileInfo) => {
       if ((size += f.originalSize) > 100000000) throw Error('Backup too large')
       return f.name.startsWith('.mneme/')
     },

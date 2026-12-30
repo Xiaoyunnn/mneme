@@ -10,7 +10,7 @@ export const wikiEnabled = (s: State, source: Note) =>
 export function wikiMatch(s: State, title: string) {
   const key = normalize(title)
   return s.notes.filter(
-    (n) => isWiki(n) && [n.title, ...n.aliases].some((name) => normalize(name) === key),
+    (n: Note) => isWiki(n) && [n.title, ...n.aliases].some((name: string) => normalize(name) === key),
   )
 }
 
@@ -26,7 +26,7 @@ export function wikiHits(s: State, source: Note, found: Hit[]) {
     wikiIds.add(n.id)
     if (
       source.links.includes(n.id) ||
-      [n.title, ...n.aliases].some((t) => t.trim().length >= 2 && text.includes(normalize(t)))
+      [n.title, ...n.aliases].some((t: string) => t.trim().length >= 2 && text.includes(normalize(t)))
     ) {
       articles.set(n.id, { id: n.id, text: n.body.slice(0, 900) })
     }
@@ -60,7 +60,9 @@ function supported(text: string, evidence: string) {
   const numbers = (s: string) => s.match(/\d+(?:[.,]\d+)*/g) ?? []
   const known = new Set(numbers(evidence))
   return (
-    !text.includes('[[') && !/#private\b/i.test(text) && numbers(text).every((value) => known.has(value))
+    !text.includes('[[') &&
+    !/#private\b/i.test(text) &&
+    numbers(text).every((value: string) => known.has(value))
   )
 }
 
@@ -72,7 +74,7 @@ function newParagraphs(text: string, article: string) {
   const seen = new Set<string>()
   return text
     .split(/\r?\n\s*\r?\n/)
-    .filter((paragraph) => {
+    .filter((paragraph: string) => {
       const key = normalize(paragraph)
       if (seen.has(key) || previous.includes(key)) return false
       seen.add(key)
@@ -140,7 +142,7 @@ export async function consolidate(s: State, a: Note, b: Note, run: Run) {
     'wiki',
     { mode: 'update', title: a.title, article: a.body, source: b.body },
     comparison,
-  ).catch((error) => {
+  ).catch((error: unknown) => {
     if (!(error instanceof Error) || error.message !== 'Context limit') throw error
     // A partial article could hide a contradiction. Leave the full comparison to the owner.
     return {
@@ -153,7 +155,7 @@ export async function consolidate(s: State, a: Note, b: Note, run: Run) {
   if (out.relationship === 'unrelated') return s
   if (
     out.quotes.length !== 2 ||
-    ![a, b].every((n, i) => out.quotes[i].trim() && n.body.includes(out.quotes[i]))
+    ![a, b].every((n: Note, i: number) => out.quotes[i].trim() && n.body.includes(out.quotes[i]))
   )
     throw Error('Missing evidence')
   const addition = out.addition.trim()
@@ -185,7 +187,7 @@ export async function consolidate(s: State, a: Note, b: Note, run: Run) {
   return {
     ...s,
     suggestions: [
-      ...s.suggestions.filter((p) => p.a !== a.id || p.b !== b.id),
+      ...s.suggestions.filter((p: State['suggestions'][number]) => p.a !== a.id || p.b !== b.id),
       {
         a: a.id,
         b: b.id,

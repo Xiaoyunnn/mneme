@@ -2,6 +2,10 @@ import type { Checkpoint } from './lease'
 import { Api, InlineKeyboard, type Context } from 'grammy'
 import { timingSafeEqual } from 'node:crypto'
 import {
+  type Note,
+  type Card,
+  type Capture,
+  type CardSource,
   uid,
   draft,
   day,
@@ -18,7 +22,7 @@ import {
   type State,
 } from '../shared/core'
 import { change, zone, production, env, hash, enabled, type Store, type Work } from './db'
-import { ask, evaluate } from './ai'
+import { type Hit, ask, evaluate } from './ai'
 import { removedAssets } from '../shared/portable'
 import { planCapture } from './ingest'
 import { matchesImage } from './extract/image'
@@ -88,7 +92,7 @@ export function receive(s: State, u: Update, work: Work[], bot: string) {
   if (!file) receipt.processing = planCapture(next, note(next, id)!, work, true)
   return next
 }
-export function due(s: State, now: number, tz = zone) {
+export function due(s: State, now: number, tz: string = zone) {
   const clock = new Date(now).toLocaleTimeString('en-GB', {
     timeZone: tz,
     hour: '2-digit',
@@ -96,7 +100,7 @@ export function due(s: State, now: number, tz = zone) {
   })
   return s.prefs.telegram && s.prefs.delivery && clock >= s.prefs.time
 }
-export function daily(s: State, now: number, tz = zone): Work[] {
+export function daily(s: State, now: number, tz: string = zone): Work[] {
   return due(s, now, tz)
     ? [{ key: 'daily:' + day(now, tz), kind: 'delivery', payload: { date: day(now, tz) } }]
     : []
@@ -116,7 +120,7 @@ export type Payload = {
   v?: number
   date?: string
 }
-const link = (path = '') => env.APP_URL + path
+const link = (path: string = '') => env.APP_URL + path
 export function callback(s: State, data: string) {
   const [action, session, pos, v, arg] = data.split(':')
   const c = current(s),
@@ -162,7 +166,7 @@ export async function deliver(
       p.epoch !== s.epoch ||
       !allowed(s, n) ||
       n.v !== p.v ||
-      !s.captures.some((c) => c.id === n.id && c.source.startsWith('Telegram'))
+      !s.captures.some((c: Capture) => c.id === n.id && c.source.startsWith('Telegram'))
     )
       return
     const status =
@@ -171,9 +175,9 @@ export async function deliver(
         : p.stage === 'organized'
           ? 'Note organized'
           : 'Source extracted'
-    const links = related(s, n).filter((other) => allowed(s, other)).length
+    const links = related(s, n).filter((other: Note) => allowed(s, other)).length
     const cards = s.cards.filter(
-      (c) => eligible(s, c) && c.sources.some((ref) => ref.id === n.id),
+      (c: Card) => eligible(s, c) && c.sources.some((ref: CardSource) => ref.id === n.id),
     ).length
     return say(
       [
@@ -193,7 +197,7 @@ export async function deliver(
     if (!n || n.status !== 'active') return
     const saved = 'Saved to ' + n.folder
     let processing = p.processing
-    if (p.file && !n.files.some((x) => x.id === p.id)) {
+    if (p.file && !n.files.some((x: Asset) => x.id === p.id)) {
       const f = p.file
       const rejected = (reason: string) =>
         say((n.body.trim() ? 'Caption saved to ' + n.folder + '. ' : '') + reason, open(n.id))
@@ -236,7 +240,7 @@ export async function deliver(
         uid(),
         'Telegram',
       )
-      s.captures.find((x) => x.id === n.id)!.files = [file]
+      s.captures.find((x: Capture) => x.id === n.id)!.files = [file]
       const work: Work[] = []
       if (n.v === 1 && p.epoch === s.epoch) processing = planCapture(s, note(s, n.id)!, work, true)
       if (!(await store.commit(rev, s, work))) throw Error('Conflict')
@@ -254,7 +258,10 @@ export async function deliver(
       result.answer +
         '\n' +
         result.hits
-          .map((h, i) => '[' + (i + 1) + '] ' + h.text.slice(0, 260) + ' ' + link('/library/' + h.id))
+          .map(
+            (h: Hit, i: number) =>
+              '[' + (i + 1) + '] ' + h.text.slice(0, 260) + ' ' + link('/library/' + h.id),
+          )
           .join('\n'),
       new InlineKeyboard().text('Save open question', 'question:' + p.id),
     )
@@ -263,7 +270,7 @@ export async function deliver(
     const n =
       p.cmd === 'random'
         ? randomNote(s, Date.now())
-        : s.notes.find((x) => allowed(s, x) && (!p.text || x.id === p.text))
+        : s.notes.find((x: Note) => allowed(s, x) && (!p.text || x.id === p.text))
     if (!n) return say('No eligible notes.')
     if (p.cmd === 'random') {
       if (!(await store.commit(rev, change(s, { op: 'random', id: n.id })))) throw Error('Conflict')
@@ -273,10 +280,10 @@ export async function deliver(
   }
   if (p.cmd === 'undo') {
     const n = s.notes.find(
-      (x) =>
+      (x: Note) =>
         allowed(s, x) &&
         x.v === 1 &&
-        s.captures.some((y) => y.id === x.id && y.source.startsWith('Telegram')),
+        s.captures.some((y: Capture) => y.id === x.id && y.source.startsWith('Telegram')),
     )
     return n
       ? say(
@@ -291,10 +298,10 @@ export async function deliver(
     if (
       !allowed(s, n) ||
       n.v !== 1 ||
-      !s.captures.some((x) => x.id === n.id && x.source.startsWith('Telegram'))
+      !s.captures.some((x: Capture) => x.id === n.id && x.source.startsWith('Telegram'))
     )
       return
-    await store.mutate((latest, work) => {
+    await store.mutate((latest: State, work: Work[]) => {
       const next = change(latest, { op: 'delete', id: n.id, v: 1 })
       const removed = removedAssets(latest, next)
       if (removed.length) work.push({ kind: 'cleanup', key: 'delete:' + p.id, payload: removed })
@@ -311,7 +318,7 @@ export async function deliver(
       .contains('payload', { id: p.callback.slice(9), cmd: 'ask' })
       .maybeSingle()
     if (data)
-      await store.mutate((x) =>
+      await store.mutate((x: State) =>
         note(x, data.payload.id)
           ? x
           : change(x, {
@@ -360,10 +367,13 @@ export async function deliver(
   const token = ':' + r.id + ':' + r.pos + ':' + c.v
   if (p.cmd === 'answer' || p.callback?.startsWith('show:')) {
     const keys = new InlineKeyboard()
-    previews(c).forEach((x, i) =>
+    previews(c).forEach((x: ReturnType<typeof previews>[number], i: number) =>
       keys.text(grades[i] + ' · ' + x.label, 'rate' + token + ':' + (i + 1)).row(),
     )
-    await say(c.answer + '\n' + c.sources.map((x) => link('/library/' + x.id)).join('\n'), keys)
+    await say(
+      c.answer + '\n' + c.sources.map((x: CardSource) => link('/library/' + x.id)).join('\n'),
+      keys,
+    )
     if (p.cmd === 'answer' && p.epoch === s.epoch && enabled(s, 'feedback'))
       try {
         await say(await evaluate(s, c, p.text, meter(store, s, rev)))
@@ -380,7 +390,7 @@ export async function deliver(
       .row()
       .url('Review online', link('/review')),
   )
-  await store.mutate((latest) =>
+  await store.mutate((latest: State) =>
     current(latest)?.id === c.id
       ? { ...latest, prompt: { message: message.message_id, session: r.id, card: c.id } }
       : latest,

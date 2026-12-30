@@ -6,7 +6,7 @@ import type { Work } from '../server/db'
 import { prepare } from '../scripts/initial-import'
 import { pack } from '../shared/portable'
 import { seed } from '../shared/seed'
-import { uid, allowed, searchText, dispatch, current, schema } from '../shared/core'
+import { type Note, uid, allowed, searchText, dispatch, current, schema } from '../shared/core'
 // Always create a fresh ephemeral database on the loopback test port.
 const connect = async (database: string) => {
   const c = new pg.Client({
@@ -54,7 +54,7 @@ grant select,insert on storage.objects to authenticated;`)
   s.prefs.daily = 10
   await a.query('insert into auth.users(id) values($1),($2)', [o, other])
   await a.query('insert into vault(owner) values($1)', [o])
-  const projection = s.notes.map((n) => ({
+  const projection = s.notes.map((n: Note) => ({
     id: n.id,
     v: n.v,
     content: searchText(n),
@@ -69,7 +69,10 @@ grant select,insert on storage.objects to authenticated;`)
   await a.query('begin')
   await a.query('update documents set v=2 where owner=$1 and id=$2', [o, s.notes[0].id])
   assert.equal((await a.query('select v from chunks')).rows[0].v, 2)
-  await a.query("update documents set v=3,content='Changed' where owner=$1 and id=$2", [o, s.notes[0].id])
+  await a.query("update documents set v=3,content='Changed' where owner=$1 and id=$2", [
+    o,
+    s.notes[0].id,
+  ])
   assert.equal((await a.query('select v from chunks')).rows[0].v, 2)
   await a.query('rollback')
   for (const [q, v] of [
@@ -92,7 +95,13 @@ grant select,insert on storage.objects to authenticated;`)
     await assert.rejects(a.query("select update_job($1,'job',$2,'{}')", [o, uid()]))
   }
   await a.query('reset role;update prices set verified=true')
-  const reserve = async (client: pg.Client, k: string, amount: number, daily = 1e10, attempts = 100) =>
+  const reserve = async (
+    client: pg.Client,
+    k: string,
+    amount: number,
+    daily: number = 1e10,
+    attempts: number = 100,
+  ) =>
     (
       await client.query("select reserve($1,$2,'ask','terra1',0,$3,10000000000,$4,$5,1) status", [
         o,
@@ -134,7 +143,7 @@ grant select,insert on storage.objects to authenticated;`)
   const work: Work[] = []
   const first = receive(s, update, work, 'fixture')
   const save = async (state: typeof s, base: number, work: Work[]) => {
-    const docs = state.notes.map((n) => ({
+    const docs = state.notes.map((n: Note) => ({
       id: n.id,
       v: n.v,
       content: searchText(n),
@@ -171,9 +180,9 @@ grant select,insert on storage.objects to authenticated;`)
   const secondClaim = await take()
   assert.notEqual(firstClaim.key, secondClaim.key)
   assert.equal(await take(), undefined)
-  const report = async (token: string, patch: object, owner = o) =>
-    (await b.query('select update_job($1,$2,$3,$4) ok', [owner, firstClaim.key, token, patch]))
-      .rows[0].ok
+  const report = async (token: string, patch: object, owner: string = o) =>
+    (await b.query('select update_job($1,$2,$3,$4) ok', [owner, firstClaim.key, token, patch])).rows[0]
+      .ok
   await a.query(
     `update jobs set started_at=now()-interval '30 seconds',
     lease=now()+interval '2 seconds' where key=$1`,
@@ -271,10 +280,10 @@ grant select,insert on storage.objects to authenticated;`)
   )
   const attempt = async (
     client: pg.Client,
-    owner = o,
-    fp = bundle.fingerprint,
+    owner: string = o,
+    fp: string = bundle.fingerprint,
     snapshot: typeof s | null = bundle.state,
-    docs = bundle.projection,
+    docs: typeof bundle.projection = bundle.projection,
   ) =>
     (
       await client.query('select public.initial_import($1,$2,$3,$4) status', [

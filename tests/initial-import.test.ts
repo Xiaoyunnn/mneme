@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { seed } from '../shared/seed'
 import { pack } from '../shared/portable'
 import { uid } from '../shared/core'
-import { deploy, prepare, type Deployment } from '../scripts/initial-import'
+import { type Bundle, deploy, prepare, type Deployment } from '../scripts/initial-import'
 
 const encode = (state: ReturnType<typeof seed>) => Buffer.from(JSON.stringify({ version: 1, state }))
 async function example() {
@@ -39,7 +39,7 @@ test('only a confirmed import triggers the build and retry skips uploaded data',
     async migrate() {
       calls.push('migrate')
     },
-    async importVault(_bundle, preflight) {
+    async importVault(_bundle: Bundle, preflight: boolean) {
       calls.push(preflight ? 'check' : 'commit')
       if (preflight) return status
       status = 'already_imported'

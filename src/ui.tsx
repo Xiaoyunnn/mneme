@@ -36,7 +36,7 @@ export function Navigation({ count, bottom = false }: { count: number; bottom?: 
   const path = useLocation().pathname
   return (
     <nav>
-      {(bottom ? bottomNav : nav).map(([url, label, Icon]) => (
+      {(bottom ? bottomNav : nav).map(([url, label, Icon]: (typeof bottomNav)[number]) => (
         <Link
           key={url}
           to={url}
@@ -64,7 +64,7 @@ export function Modal({ title, className, triggerLabel, children, open, onClose 
   return (
     <Dialog.Root
       open={open}
-      onOpenChange={(visible) => {
+      onOpenChange={(visible: boolean) => {
         if (!visible) onClose?.()
       }}
     >
@@ -153,7 +153,7 @@ export function NoteSummary({
 }
 
 const collectionOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
-export function collections({ includeInbox = false } = {}) {
+export function collections({ includeInbox = false }: { includeInbox?: boolean } = {}) {
   const names = collectionNames(s)
   if (includeInbox && !names.includes('Inbox')) names.push('Inbox')
   return names.sort(collectionOrder.compare)
@@ -167,7 +167,7 @@ export function Marker({ folder }: { folder: string }) {
   )
 }
 // Reuse the locale formatters across every row in the same list.
-export function noteTimeFormatter(today = day(Date.now(), zone), timeZone = zone) {
+export function noteTimeFormatter(today: string = day(Date.now(), zone), timeZone: string = zone) {
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone })
   const time = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' })
   const short = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' })

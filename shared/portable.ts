@@ -1,6 +1,7 @@
-import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
+import { type UnzipFileInfo, unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
 import { parse } from 'yaml'
 import {
+  type Extract,
   active,
   draft,
   normalize,
@@ -15,7 +16,7 @@ export const safe = (name: string) =>
   !name
     .split('/')
     .some(
-      (x) =>
+      (x: string) =>
         !x ||
         x === '.' ||
         x === '..' ||
@@ -48,9 +49,10 @@ export function markdown(n: Note) {
     '\n---\n\n' +
     n.body +
     '\n' +
-    n.files.map((f) => '![[' + f.name + ']]').join('\n')
+    n.files.map((f: Asset) => '![[' + f.name + ']]').join('\n')
   )
 }
+export type ImportRow = ReturnType<typeof inspect>['rows'][number]
 export function inspect(bytes: Uint8Array, s: State) {
   if (bytes.byteLength > 30000000) throw Error('ZIP exceeds 30 MB')
   let total = 0,
@@ -59,7 +61,7 @@ export function inspect(bytes: Uint8Array, s: State) {
     warnings: string[] = [],
     seen = new Set<string>()
   const files = unzipSync(bytes, {
-    filter: (f) => {
+    filter: (f: UnzipFileInfo) => {
       if (f.name.endsWith('/')) return false
       if (
         !safe(f.name) ||
@@ -82,8 +84,8 @@ export function inspect(bytes: Uint8Array, s: State) {
   })
   const paths = Object.keys(files)
   const rows = paths
-    .filter((p) => /\.md$/i.test(p))
-    .flatMap((p) => {
+    .filter((p: string) => /\.md$/i.test(p))
+    .flatMap((p: string) => {
       const raw = strFromU8(files[p])
       if (
         /#no-sync\b|-----BEGIN .*PRIVATE KEY|(?:^|\s)(?:sk-[a-z0-9_-]{20,}|(?:password|api_key)\s*[:=]\s*\S+)/im.test(
@@ -124,7 +126,7 @@ export function inspect(bytes: Uint8Array, s: State) {
         const found = paths.includes(relative.join('/'))
           ? [relative.join('/')]
           : paths.filter(
-              (k) =>
+              (k: string) =>
                 k === target ||
                 k.endsWith('/' + target) ||
                 k === target + '.md' ||
@@ -134,7 +136,7 @@ export function inspect(bytes: Uint8Array, s: State) {
           warnings.push(p + ' · ' + (found.length ? 'ambiguous ' : 'missing ') + target)
         else if (!found[0].toLowerCase().endsWith('.md')) attachments.push(found[0])
       }
-      const old = s.notes.find((x) => x.path === p || normalize(x.body) === normalize(raw))
+      const old = s.notes.find((x: Note) => x.path === p || normalize(x.body) === normalize(raw))
       return [
         {
           id: old?.id || uid(),
@@ -151,18 +153,18 @@ export function inspect(bytes: Uint8Array, s: State) {
 export function assets(s: State) {
   return [
     ...new Map(
-      [...s.captures, ...s.notes, ...s.notes.flatMap((n) => n.history)]
-        .flatMap<StoredAsset>((n) => n.files)
-        .concat(s.extracts?.map((x) => x.file) ?? [])
-        .map((x) => [x.id, x]),
+      [...s.captures, ...s.notes, ...s.notes.flatMap((n: Note) => n.history)]
+        .flatMap<StoredAsset>((n: { files: Asset[] }) => n.files)
+        .concat(s.extracts?.map((x: Extract) => x.file) ?? [])
+        .map((x: StoredAsset) => [x.id, x]),
     ).values(),
   ]
 }
 export function removedAssets(before: State, after: State) {
-  const keep = new Set(assets(after).map((file) => file.id))
+  const keep = new Set(assets(after).map((file: StoredAsset) => file.id))
   return assets(before)
-    .map((file) => file.id)
-    .filter((id) => !keep.has(id))
+    .map((file: StoredAsset) => file.id)
+    .filter((id: string) => !keep.has(id))
 }
 export async function pack(s: State, download: (a: StoredAsset) => Promise<Blob>) {
   const files: Record<string, Uint8Array> = Object.create(null)

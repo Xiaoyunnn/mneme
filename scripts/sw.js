@@ -1,12 +1,13 @@
+/// <reference lib="webworker" />
 const prefix = 'mneme-shell-'
 const version = prefix + 'BUILD_ID'
-self.addEventListener('install', (event) =>
+self.addEventListener('install', /** @param {ExtendableEvent} event */ (event) =>
   event.waitUntil(
     (async () => {
       const assets = ASSETS
-      const fonts = ['dm-sans/DMSans', 'lora/Lora'].flatMap((name) =>
-        ['400Regular', '700Bold'].flatMap((w) =>
-          ['', '_Italic'].map((i) => '/fonts/' + name + '_' + w + i + '.ttf'),
+      const fonts = ['dm-sans/DMSans', 'lora/Lora'].flatMap(/** @param {string} name */ (name) =>
+        ['400Regular', '700Bold'].flatMap(/** @param {string} w */ (w) =>
+          ['', '_Italic'].map(/** @param {string} i */ (i) => '/fonts/' + name + '_' + w + i + '.ttf'),
         ),
       )
       await (
@@ -19,12 +20,12 @@ self.addEventListener('install', (event) =>
         '/512.png',
         '/manifest.webmanifest',
         ...fonts,
-        ...assets.map((a) => '/' + a),
+        ...assets.map(/** @param {string} a */ (a) => '/' + a),
       ])
     })(),
   ),
 )
-self.addEventListener('activate', (e) =>
+self.addEventListener('activate', /** @param {ExtendableEvent} e */ (e) =>
   e.waitUntil(
     (async () => {
       for (const key of await caches.keys())
@@ -33,7 +34,7 @@ self.addEventListener('activate', (e) =>
     })(),
   ),
 )
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', /** @param {FetchEvent} event */ (event) => {
   const r = event.request,
     url = new URL(r.url)
   if (

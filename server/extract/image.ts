@@ -27,8 +27,8 @@ export async function analyzeImage(run: Run, bytes: Buffer, mime: Asset['mime'],
     ['AI interpretation', data.interpretation],
     ['Unclear details', data.uncertainty],
   ]
-    .filter(([, value]) => value.trim())
-    .map(([key, value]) => '## ' + key + '\n\n' + value)
+    .filter(([, value]: string[]) => value.trim())
+    .map(([key, value]: string[]) => '## ' + key + '\n\n' + value)
     .join('\n\n')
   return { text, title: data.title.trim().slice(0, 500) || 'Image analysis' }
 }

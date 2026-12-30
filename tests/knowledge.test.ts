@@ -3,6 +3,11 @@ import assert from 'node:assert/strict'
 import { z } from 'zod'
 import { zipSync, strToU8, unzipSync } from 'fflate'
 import {
+  type Note,
+  type Card,
+  type Capture,
+  type CardSource,
+  type Kind,
   empty,
   draft,
   collectionNames,
@@ -21,11 +26,20 @@ import {
   type State,
 } from '../shared/core'
 import { seed } from '../shared/seed'
-import { inspect, pack, removedAssets } from '../shared/portable'
-import { ask, indexNote, organize, generate, consolidate, evaluate, passages } from '../server/ai'
+import { type ImportRow, inspect, pack, removedAssets } from '../shared/portable'
+import {
+  type Hit,
+  ask,
+  indexNote,
+  organize,
+  generate,
+  consolidate,
+  evaluate,
+  passages,
+} from '../server/ai'
 import { routes, route, meter, type Run } from '../server/meter'
 import { period, totals } from '../shared/usage'
-import { type Store, enabled, queueClassification, type Work } from '../server/db'
+import { type Feature, type Store, enabled, queueClassification, type Work } from '../server/db'
 test('new editor notes require a title and body without changing Markdown or raw captures', () => {
   const save = (title: string, body: string, source?: string) =>
     dispatch(empty(), { op: 'save', id: uid(), v: 0, data: { ...draft(body), title }, source })
@@ -57,7 +71,7 @@ test('deleting a collection permanently removes nested, archived and trashed mem
   const deleted = apply(renamed, deletion)
   assert.equal(apply(deleted, deletion), deleted)
   assert.deepEqual(deleted.prefs.folders, ['Trading desk'])
-  assert(!collectionNames(deleted).some((f) => f.startsWith('Markets')))
+  assert(!collectionNames(deleted).some((f: string) => f.startsWith('Markets')))
   assert.equal(Object.keys(deletion.action.versions).length, 6)
   assert.equal(deleted.notes.length, s.notes.length - 6)
   assert.equal(deleted.captures.length, s.captures.length - 6)
@@ -65,7 +79,7 @@ test('deleting a collection permanently removes nested, archived and trashed mem
     assert(!JSON.stringify(deleted).includes(id))
   }
   assert.equal(deleted.cards.length, 2)
-  assert(deleted.cards.every((c) => eligible(deleted, c)))
+  assert(deleted.cards.every((c: Card) => eligible(deleted, c)))
   assert.throws(() => dispatch(deleted, collectionDeletion(deleted, 'Inbox')), /default/)
   for (const to of ['  ', 'trading', 'Trading/Child', 'Bad/../path', 'engineering']) {
     const from = to === 'trading' ? null : 'Trading'
@@ -93,13 +107,13 @@ test('collection operations keep excluded notes private without excluding the en
   linked.captures.push(renamed.notes[0].id)
   assert.equal(allowed(renamed, linked), false)
   const deleted = dispatch(renamed, collectionDeletion(renamed, '市场'))
-  assert.equal(deleted.notes.find((n) => n.id === linked.id)?.allow, false)
+  assert.equal(deleted.notes.find((n: Note) => n.id === linked.id)?.allow, false)
   assert.deepEqual(deleted.prefs.blocked, ['Personal'])
-  assert(!deleted.notes.some((n) => n.id === renamed.notes[0].id))
+  assert(!deleted.notes.some((n: Note) => n.id === renamed.notes[0].id))
   assert(
     allowed(
       deleted,
-      deleted.notes.find((n) => n.id === renamed.notes[2].id),
+      deleted.notes.find((n: Note) => n.id === renamed.notes[2].id),
     ),
   )
 })
@@ -155,7 +169,7 @@ test('permanent deletion unlinks notes, review history, mixed cards and unshared
   assert.equal(deleted.prompt, undefined)
   assert.deepEqual(deleted.session?.queue, [kept.id, next.id])
   assert.equal(deleted.session?.pos, 1)
-  assert(!deleted.cards.some((c) => c.sources.some((x) => x.id === target.id)))
+  assert(!deleted.cards.some((c: Card) => c.sources.some((x: CardSource) => x.id === target.id)))
   assert(!JSON.stringify(deleted).includes(target.id))
   assert.deepEqual(removedAssets(s, deleted), [file.id])
   assert.deepEqual(
@@ -177,7 +191,7 @@ test('deleting either side of a merge leaves no live reference to the deleted no
 })
 const fake =
   (value: unknown): Run =>
-  async (_f, _data, schema) =>
+  async <T>(_f: Feature, _data: unknown, schema: z.ZodType<T>) =>
     schema.parse(value)
 const setup = () => {
   const s = seed()
@@ -196,7 +210,7 @@ const setup = () => {
 test('AI routes, guard, accounting failure, timeout retries, opt-out in flight', async () => {
   const s = setup()
   assert.deepEqual(
-    types.map((t) => route('cards', t)),
+    types.map((t: Kind) => route('cards', t)),
     [routes.light, routes.light, routes.standard, routes.standard, routes.standard],
   )
   assert.equal(route('ask', undefined, false, true), routes.advanced)
@@ -271,7 +285,7 @@ test('bilingual evidence, AI organization, merge ambiguity, version conflicts an
   const next = await organize(s, a, [{ id: b.id, text: b.body }], [], fake(out))
   assert.equal(next.notes[3].title, '游泳')
   assert.equal(next.notes[3].history.length, 1)
-  assert.equal(next.captures.find((x) => x.id === a.id)?.raw, a.body)
+  assert.equal(next.captures.find((x: Capture) => x.id === a.id)?.raw, a.body)
   assert.throws(() => dispatch(next, { op: 'save', id: a.id, v: a.v, data: a }))
   const restored = dispatch(next, { op: 'save', id: a.id, v: 2, data: a })
   assert.equal(restored.notes[3].v, 3)
@@ -284,12 +298,14 @@ test('bilingual evidence, AI organization, merge ambiguity, version conflicts an
   assert.equal(merged.notes[4].status, 'active')
   const rename = dispatch(merged, { op: 'save', id: b.id, v: b.v, data: { ...b, title: 'changed' } })
   assert.equal(resolve(rename, b.title)?.id, b.id)
-  assert(related(rename, rename.notes[3]).some((x) => x.id === b.id))
+  assert(related(rename, rename.notes[3]).some((x: Note) => x.id === b.id))
   assert(matches(s.notes[0], '成交量'))
   assert(matches(s.notes[0], 'include_off_market_trades'))
   assert.equal(
-    passages(Array.from({ length: 10 }, (_, i) => ({ id: uid(), text: i + 'x'.repeat(1800) })))
-      .map((x) => x.text)
+    passages(
+      Array.from({ length: 10 }, (_: unknown, i: number) => ({ id: uid(), text: i + 'x'.repeat(1800) })),
+    )
+      .map((x: Hit) => x.text)
       .join('').length,
     6000,
   )
@@ -352,7 +368,7 @@ test('portable import twice, unsafe names, unknown YAML, backup and restore', as
   assert.equal(preview.rows[0].attachments.length, 1)
   for (const row of preview.rows)
     s = apply(s, { key: uid(), action: { op: 'save', id: row.id, v: 0, data: row.data } })
-  assert(inspect(bytes, s).rows.every((x) => x.duplicate))
+  assert(inspect(bytes, s).rows.every((x: ImportRow) => x.duplicate))
   const n = resolve(s, '别名')!
   assert.equal(n.links.length, 1)
   assert(!allowed(s, n))
@@ -414,7 +430,7 @@ test('accepted generated cards reach target independently, duplicate citations a
     )
   }
   assert.deepEqual(
-    types.map((t) => s.generated.filter((k) => k === t).length),
+    types.map((t: Kind) => s.generated.filter((k: Kind) => k === t).length),
     [2, 5, 5, 5, 3],
   )
   assert.deepEqual(s.shown, [])
@@ -464,7 +480,7 @@ test('Ask shows both conflicting sources, rejects bad citations and falls back w
   s.notes[2].allow = false
   const store = {
     read: async () => ({ s, rev: 1 }),
-    rpc: async () => s.notes.slice(0, 3).map((n) => ({ id: n.id, part: 0, score: 1 })),
+    rpc: async () => s.notes.slice(0, 3).map((n: Note) => ({ id: n.id, part: 0, score: 1 })),
   } as unknown as Store
   const out = await ask(
     store,
@@ -519,7 +535,7 @@ test('changed chunk indexing reuses stored vectors', async () => {
     },
   }
   const store = { o: uid(), db } as unknown as Store
-  const run: Run = async (_f, _content, schema) => {
+  const run: Run = async <T>(_f: Feature, _content: unknown, schema: z.ZodType<T>) => {
     calls++
     return schema.parse(Array(1536).fill(1))
   }
@@ -540,11 +556,19 @@ test('type changes preserve review evidence, suggestions and original captures',
   const s = seed()
   const card = s.cards[0]
   const ref = card.sources[0]
-  const n = s.notes.find((x) => x.id === ref.id)!
-  const other = s.notes.find((x) => x.id !== ref.id)!
-  s.suggestions = [{
-    a: n.id, av: n.v, b: other.id, bv: other.v, reason: 'Similar', proposal: '', quotes: [],
-  }]
+  const n = s.notes.find((x: Note) => x.id === ref.id)!
+  const other = s.notes.find((x: Note) => x.id !== ref.id)!
+  s.suggestions = [
+    {
+      a: n.id,
+      av: n.v,
+      b: other.id,
+      bv: other.v,
+      reason: 'Similar',
+      proposal: '',
+      quotes: [],
+    },
+  ]
   const op = { op: 'setType', id: n.id, v: n.v, type: 'Idea' } as const
   const next = dispatch(s, op)
   assert.deepEqual(next.captures, s.captures)
@@ -562,7 +586,12 @@ test('historical queue checks server permissions and versions and deduplicates c
   const [first, second, privateNote, changed] = s.notes
   second.type = 'Decision'
   privateNote.allow = false
-  const versions = { [first.id]: first.v, [second.id]: second.v, [privateNote.id]: privateNote.v, [changed.id]: changed.v + 1 }
+  const versions = {
+    [first.id]: first.v,
+    [second.id]: second.v,
+    [privateNote.id]: privateNote.v,
+    [changed.id]: changed.v + 1,
+  }
   const jobs = new Map<string, Work>()
   const store = {
     o: uid(),
@@ -583,7 +612,14 @@ test('historical queue checks server permissions and versions and deduplicates c
   assert.equal(await queueClassification(store, s, versions, false), 1)
   assert.equal(await queueClassification(store, s, versions, false), 0)
   assert.equal(await queueClassification(store, s, versions, true), 1)
-  assert.deepEqual([...jobs.values()].map((j) => j.payload), [first, second].map((n) => ({
-    f: 'classify', ids: [n.id], versions: [n.v], epoch: s.epoch, advanced: false,
-  })))
+  assert.deepEqual(
+    [...jobs.values()].map((j: Work) => j.payload),
+    [first, second].map((n: Note) => ({
+      f: 'classify',
+      ids: [n.id],
+      versions: [n.v],
+      epoch: s.epoch,
+      advanced: false,
+    })),
+  )
 })

@@ -1,3 +1,4 @@
+import type { Note } from '../shared/core'
 import { createClient } from '@supabase/supabase-js'
 import { cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -5,9 +6,9 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs, parseEnv } from 'node:util'
 import { execFileSync } from 'node:child_process'
 import { z } from 'zod'
-import { deploy, prepare, ImportError, type Deployment } from './initial-import'
+import { type Bundle, deploy, prepare, ImportError, type Deployment } from './initial-import'
 
-function externalFile(file: string, limit: number, secret = false) {
+function externalFile(file: string, limit: number, secret: boolean = false) {
   const info = lstatSync(file)
   const rel = relative(realpathSync('.'), realpathSync(file))
   if (!info.isFile() || info.size > limit || (!isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..'))
@@ -45,7 +46,7 @@ function production(project: string): Deployment {
   const db = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: {
-      fetch: (input, init) =>
+      fetch: (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) =>
         fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(45000) }),
     },
   })
@@ -90,7 +91,7 @@ function production(project: string): Deployment {
         rmSync(scratch, { recursive: true, force: true })
       }
     },
-    async importVault(bundle, preflight) {
+    async importVault(bundle: Bundle, preflight: boolean) {
       const { data, error } = await db.rpc('initial_import', {
         o,
         fingerprint: bundle.fingerprint,
@@ -103,7 +104,7 @@ function production(project: string): Deployment {
         )
       return data
     },
-    async ensureAttachment(a) {
+    async ensureAttachment(a: Bundle['attachments'][number]) {
       const bucket = db.storage.from('attachments')
       const object = o + '/' + a.id
       // A retry may encounter an object uploaded before the transaction. Never overwrite it.
@@ -151,7 +152,7 @@ async function main() {
   console.log(
     'Validated %d notes, %d collections, %d captures, %d cards, %d review events and %d private attachments.',
     s.notes.length,
-    new Set([...s.notes.map((n) => n.folder), ...s.prefs.folders]).size,
+    new Set([...s.notes.map((n: Note) => n.folder), ...s.prefs.folders]).size,
     s.captures.length,
     s.cards.length,
     s.events.length,
@@ -167,7 +168,7 @@ async function main() {
   )
   console.log('Netlify accepted the build request. Check the production deploy status in Netlify.')
 }
-main().catch((e) => {
+main().catch((e: unknown) => {
   console.error(
     e instanceof ImportError
       ? e.message

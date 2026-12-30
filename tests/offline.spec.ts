@@ -1,9 +1,9 @@
-import { test, expect, type Page } from '@playwright/test'
+import { type Route, type Dialog, type BrowserContext, test, expect, type Page } from '@playwright/test'
 import { seed } from '../shared/seed'
-import { uid, dispatch, current, apply } from '../shared/core'
+import { type Note, uid, dispatch, current, apply } from '../shared/core'
 async function signedIn(p: Page, owner: string) {
   await p.addInitScript(
-    ({ owner }) => {
+    ({ owner }: { owner: string }) => {
       localStorage.setItem(
         'sb-127-auth-token',
         JSON.stringify({
@@ -22,6 +22,9 @@ async function signedIn(p: Page, owner: string) {
 test('production shell, offline edits, concurrent Telegram grade and ledger', async ({
   page: p,
   context,
+}: {
+  page: Page
+  context: BrowserContext
 }) => {
   p.setDefaultTimeout(4500)
   let offline = false
@@ -32,7 +35,7 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   s.extracts = [
     { capture: source.id, kind: 'article', title: 'Synthetic article', file, at: Date.now() },
   ]
-  await p.route('**/storage/v1/object/**/' + file.id, (route) =>
+  await p.route('**/storage/v1/object/**/' + file.id, (route: Route) =>
     route.fulfill({
       contentType: 'text/plain',
       body: 'Synthetic text',
@@ -40,7 +43,7 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   )
   await signedIn(p, owner)
   let models = 0
-  await p.route('**/api/mneme', async (route) => {
+  await p.route('**/api/mneme', async (route: Route) => {
     if (offline) return route.abort('internetdisconnected')
     const { action, data } = route.request().postDataJSON()
     if (action === 'usage')
@@ -86,7 +89,11 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   await expect(p.getByRole('link', { name: 'View saved note' })).toBeVisible()
   const initialScripts = await p
     .locator('script[src],link[rel="modulepreload"]')
-    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')))
+    .evaluateAll((nodes: (HTMLElement | SVGElement)[]) =>
+      nodes.map(
+        (node: HTMLElement | SVGElement) => node.getAttribute('src') || node.getAttribute('href'),
+      ),
+    )
   expect(initialScripts.join(' ')).not.toMatch(
     /assets\/(markdown|portable|archive|library|settings|ask)-/,
   )
@@ -154,14 +161,14 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   offline = false
   await context.setOffline(false)
   await expect.poll(() => s.notes[0].body).toEqual('airplane 成交量')
-  await expect.poll(() => s.notes.filter((n) => n.folder === 'Markets').length).toEqual(6)
+  await expect.poll(() => s.notes.filter((n: Note) => n.folder === 'Markets').length).toEqual(6)
   expect(s.events).toHaveLength(1)
   await expect(p.getByRole('status')).toContainText('Conflict')
 })
 
 test.describe('Settings requests', () => {
   test.use({ serviceWorkers: 'block' })
-  test('locks the button until the request resolves or fails', async ({ page: p }) => {
+  test('locks the button until the request resolves or fails', async ({ page: p }: { page: Page }) => {
     await signedIn(p, uid())
     const jobs = [
       {
@@ -177,10 +184,10 @@ test.describe('Settings requests', () => {
     ]
     let calls = 0
     let release!: () => void
-    const gate = new Promise<void>((resolve) => {
+    const gate = new Promise<void>((resolve: () => void) => {
       release = resolve
     })
-    await p.route('**/api/mneme', async (route) => {
+    await p.route('**/api/mneme', async (route: Route) => {
       const { action } = route.request().postDataJSON()
       if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
       if (action === 'usage')
@@ -220,9 +227,11 @@ test.describe('Settings requests', () => {
     await expect(button).toBeDisabled()
     await expect(button).toHaveAttribute('aria-busy', 'true')
     await expect(button).toHaveCSS('cursor', 'not-allowed')
-    expect(await button.evaluate((el) => getComputedStyle(el, '::before').content)).not.toBe('none')
+    expect(
+      await button.evaluate((el: HTMLElement | SVGElement) => getComputedStyle(el, '::before').content),
+    ).not.toBe('none')
     expect((await button.boundingBox())!.width).toBe(size!.width)
-    await button.evaluate((el) => (el as HTMLButtonElement).click())
+    await button.evaluate((el: HTMLElement | SVGElement) => (el as HTMLButtonElement).click())
     await expect.poll(() => calls).toBe(1)
     release()
     await expect(p.locator('.notice')).toContainText('Test service unavailable')
@@ -238,17 +247,21 @@ test.describe('Settings requests', () => {
     await job.getByRole('button', { name: 'Retry job' }).click()
     await expect(job).toContainText('Queued')
     await expect(p.getByRole('button', { name: 'Retry job' })).toHaveCount(1)
-    p.once('dialog', (dialog) => dialog.accept())
+    p.once('dialog', (dialog: Dialog) => dialog.accept())
     await p.getByRole('button', { name: 'Delete failed job' }).click()
     await expect(p.getByText('Telegram review delivery')).toHaveCount(0)
     await expect(job).toContainText('Queued')
-    expect(jobs.map((j) => j.key)).toEqual(['second'])
+    expect(jobs.map((j: (typeof jobs)[number]) => j.key)).toEqual(['second'])
   })
 })
 
 test.describe('Historical note classification', () => {
   test.use({ serviceWorkers: 'block' })
-  test('confirms scope, excludes private notes and queues only selected versions', async ({ page: p }) => {
+  test('confirms scope, excludes private notes and queues only selected versions', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
     await signedIn(p, uid())
     const s = seed()
     s.prefs.ai = s.prefs.classify = true
@@ -256,33 +269,41 @@ test.describe('Historical note classification', () => {
     s.notes[1].type = 'Experience'
     s.notes[2].allow = false
     const requests: unknown[] = []
-    await p.route('**/api/mneme', async (route) => {
+    await p.route('**/api/mneme', async (route: Route) => {
       const { action, data } = route.request().postDataJSON()
       if (action === 'sync') return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
-      if (action === 'usage') return route.fulfill({ json: {
-        server: true, rows: [], jobs: [], prices: [], routes: { light: 'Synthetic' },
-        limits: { monthly: 10, daily: 1, attempts: 100 },
-      } })
+      if (action === 'usage')
+        return route.fulfill({
+          json: {
+            server: true,
+            rows: [],
+            jobs: [],
+            prices: [],
+            routes: { light: 'Synthetic' },
+            limits: { monthly: 10, daily: 1, attempts: 100 },
+          },
+        })
       expect(action).toBe('classifyHistorical')
       requests.push(data)
       return route.fulfill({ json: { queued: 1 } })
     })
     await p.goto('http://127.0.0.1:5175/settings')
     const button = p.getByRole('button', { name: 'Classify historical notes' })
-    p.once('dialog', (dialog) => dialog.dismiss())
+    p.once('dialog', (dialog: Dialog) => dialog.dismiss())
     await button.click()
     expect(requests).toHaveLength(0)
-    p.once('dialog', (dialog) => dialog.accept())
+    p.once('dialog', (dialog: Dialog) => dialog.accept())
     await button.click()
     await expect(p.getByText(/1 new classification/)).toBeVisible()
     const versions = { [s.notes[0].id]: s.notes[0].v }
     expect(requests).toEqual([{ versions, includeOtherTypes: false }])
     await p.getByLabel('Also reclassify other note types').check()
-    p.once('dialog', (dialog) => dialog.accept())
+    p.once('dialog', (dialog: Dialog) => dialog.accept())
     await button.click()
     await expect(p.getByText(/1 new classification/)).toBeVisible()
     expect(requests[1]).toEqual({
-      versions: { ...versions, [s.notes[1].id]: s.notes[1].v }, includeOtherTypes: true,
+      versions: { ...versions, [s.notes[1].id]: s.notes[1].v },
+      includeOtherTypes: true,
     })
   })
 })

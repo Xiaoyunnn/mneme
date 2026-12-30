@@ -26,7 +26,7 @@ import {
   History,
   Shuffle,
 } from 'lucide-react'
-import { active, draft, pending, randomNote, day, uid, older } from '../shared/core'
+import { type Note, active, draft, pending, randomNote, day, uid, older } from '../shared/core'
 import {
   state as s,
   zone,
@@ -82,7 +82,7 @@ function Avatar() {
     <span className="avatar">
       {name
         .split(' ')
-        .map((w) => w[0])
+        .map((w: string) => w[0])
         .slice(0, 2)
         .join('')}
     </span>
@@ -107,7 +107,7 @@ function Sidebar({ count }: { count: number }) {
         <CollectionButton />
       </header>
       <div className="folders">
-        {collections().map((f) => (
+        {collections().map((f: string) => (
           <div key={f} className="folder-row">
             <Link to={'/library?folder=' + encodeURIComponent(f)}>
               <Marker folder={f} />
@@ -208,20 +208,24 @@ function Capture() {
           aria-label="Capture a thought"
           placeholder="Capture a thought…"
           value={body}
-          onChange={(e) => {
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
             set(e.target.value)
             sessionStorage.setItem('draft:' + owner, e.target.value)
           }}
         />
         <label aria-label="Attach file">
           <Paperclip />
-          <input type="file" accept={attachmentAccept} onChange={(e) => attach(e.target.files?.[0])} />
+          <input
+            type="file"
+            accept={attachmentAccept}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => attach(e.target.files?.[0])}
+          />
         </label>
         <button disabled={busy} aria-busy={busy} aria-label="Send">
           <ArrowUp />
         </button>
       </form>
-      {processing && s.notes.some((n) => n.id === processing?.id && active(n)) && (
+      {processing && s.notes.some((n: Note) => n.id === processing?.id && active(n)) && (
         <CaptureProgress {...processing} />
       )}
       {file && <button onClick={() => attach(undefined)}>Remove {file.name}</button>}
@@ -240,7 +244,7 @@ function Today({ ids }: { ids: string[] }) {
     if (pendingIds.has(card.id)) sources.add(card.sources[0].id)
   }
   const topics = new Set<string>()
-  const notes = s.notes.filter(active).sort((a, b) => b.at - a.at)
+  const notes = s.notes.filter(active).sort((a: Note, b: Note) => b.at - a.at)
   for (const note of notes) {
     if (sources.has(note.id)) topics.add(note.folder)
   }
@@ -252,7 +256,7 @@ function Today({ ids }: { ids: string[] }) {
     }
     return oldest?.id
   })
-  const n = pool.find((m) => m.id === chosen) || pool[0]
+  const n = pool.find((m: Note) => m.id === chosen) || pool[0]
   const resume = s.session?.date === day(now, zone) && ids.length
   return (
     <main className="today">
@@ -332,7 +336,7 @@ function Today({ ids }: { ids: string[] }) {
               View all <ArrowUpRight />
             </Link>
           </header>
-          {notes.slice(0, 4).map((m) => (
+          {notes.slice(0, 4).map((m: Note) => (
             <div className="recent" key={m.id}>
               <Link to={url(m)}>
                 <NoteSummary note={m} time={when(m.at)} />

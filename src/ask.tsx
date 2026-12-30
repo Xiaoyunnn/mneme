@@ -15,7 +15,7 @@ export default function Ask() {
     <main className="page stack">
       <h1>Ask Mneme</h1>
       <form
-        onSubmit={async (e) => {
+        onSubmit={async (e: React.SubmitEvent<HTMLFormElement>) => {
           e.preventDefault()
           if (loading) return
           wait(true)
@@ -38,7 +38,7 @@ export default function Ask() {
           required
           placeholder="Ask about your notes…"
           value={q}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => set(e.target.value)}
         />
         {s.prefs.ai && s.prefs.ask ? (
           <Checkbox label="Advanced · Sol (estimated $0.03)" checked={advanced} onChange={toggle} />
@@ -52,7 +52,7 @@ export default function Ask() {
       {result && (
         <>
           <p>{result.answer}</p>
-          {result.hits.map((x, i) => {
+          {result.hits.map((x: { id: string; text: string }, i: number) => {
             const n = note(s, x.id)
             return (
               n && (

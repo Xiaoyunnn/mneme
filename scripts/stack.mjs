@@ -37,4 +37,4 @@ const child = spawn(resolve('node_modules/.bin/netlify'), ['dev', '--offline'], 
     CONTEXT: 'dev',
   },
 })
-child.on('exit', (code) => process.exit(code ?? 1))
+child.on('exit', /** @param {number | null} code */ (code) => process.exit(code ?? 1))

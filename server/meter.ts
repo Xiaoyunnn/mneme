@@ -10,11 +10,15 @@ export const routes = {
   vision: env.AI_MODEL_VISION || '',
   embed: env.AI_EMBEDDING_MODEL || 'text-embedding-3-small',
 }
-export function route(f: Feature, type?: Kind, cross = false, advanced = false) {
+export function route(f: Feature, type?: Kind, cross: boolean = false, advanced: boolean = false) {
   if (advanced && (f === 'ask' || type === 'Transfer')) return routes.advanced
   if (f === 'vision' || f === 'ocr') return routes.vision
   if (f === 'index') return routes.embed
-  if (f === 'classify' || f === 'organize' || (f === 'cards' && !cross && (type === 'Recall' || type === 'Recognition')))
+  if (
+    f === 'classify' ||
+    f === 'organize' ||
+    (f === 'cards' && !cross && (type === 'Recall' || type === 'Recognition'))
+  )
     return routes.light
   return routes.standard
 }
@@ -26,7 +30,7 @@ export const limits = {
 const visualInput = z.object({
   caption: z.string().max(4000),
   mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
-  bytes: z.instanceof(Buffer).refine((b) => b.length > 0 && b.length <= 4_000_000),
+  bytes: z.instanceof(Buffer).refine((b: Buffer) => b.length > 0 && b.length <= 4_000_000),
 })
 const maximum = {
   vision: 3000,
@@ -42,7 +46,7 @@ const maximum = {
 export type Price = { input: number; output: number; cached: number; version: string; model: string }
 type Result = { value: unknown; i: number; c: number; u: number; r: number }
 export type Provider = (request: object, embedding: boolean) => Promise<Result>
-export const openAI: Provider = async (body, embedding) => {
+export const openAI: Provider = async (body: object, embedding: boolean) => {
   const response = await fetch(
     'https://api.openai.com/v1/' + (embedding ? 'embeddings' : 'chat/completions'),
     {
@@ -76,8 +80,8 @@ export function meter(store: Store, s: State, rev: number, provider: Provider = 
     feature: Feature,
     content: unknown,
     schema: z.ZodType<T>,
-    model = route(feature),
-    embedding = false,
+    model: string = route(feature),
+    embedding: boolean = false,
   ): Promise<T> {
     if (!enabled(s, feature) || !Object.values(routes).includes(model)) throw Error('AI disabled')
     const image = feature === 'vision' || feature === 'ocr' ? visualInput.parse(content) : undefined

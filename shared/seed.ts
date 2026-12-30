@@ -1,5 +1,5 @@
 import { empty, draft, dispatch, uid, type Kind } from './core'
-export function seed(now = Date.now()) {
+export function seed(now: number = Date.now()) {
   let s = empty()
   const list = [
     [

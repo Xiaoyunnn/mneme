@@ -47,6 +47,9 @@ import {
   noteTimeFormatter,
 } from './ui'
 import {
+  type Capture,
+  type CardSource,
+  type Extract,
   day,
   inCollection,
   uid,
@@ -77,7 +80,7 @@ function AssetView({ a }: { a: StoredAsset }) {
     let active = true,
       value = ''
     void download(a)
-      .then(async (b) => {
+      .then(async (b: Blob) => {
         if (a.mime === 'text/plain') {
           const value = await b.text()
           if (active) setText(value)
@@ -114,7 +117,7 @@ function AssetView({ a }: { a: StoredAsset }) {
 }
 const NoteFiles = createContext<Asset[]>([])
 const markdownComponents: Components = {
-  a: function NoteLink({ href, children }) {
+  a: function NoteLink({ href, children }: React.ComponentProps<'a'>) {
     const withCollection = useCollectionPath()
     if (href?.startsWith('/wiki/')) {
       let m
@@ -133,14 +136,15 @@ const markdownComponents: Components = {
       <>{children}</>
     )
   },
-  img: function NoteImage({ src, alt }) {
+  img: function NoteImage({ src, alt }: React.ComponentProps<'img'>) {
     const files = useContext(NoteFiles)
     const a = files.find(
-      (x) => typeof src === 'string' && encodeURI(x.name.split('/').pop()!) === src.split('/').pop(),
+      (x: Asset) =>
+        typeof src === 'string' && encodeURI(x.name.split('/').pop()!) === src.split('/').pop(),
     )
     return a ? <AssetView key={a.id} a={a} /> : <span>{alt || 'Image blocked'}</span>
   },
-  blockquote: ({ children }) => (
+  blockquote: ({ children }: React.ComponentProps<'blockquote'>) => (
     <blockquote>
       <strong>
         <CircleHelp /> Open question
@@ -148,7 +152,7 @@ const markdownComponents: Components = {
       {children}
     </blockquote>
   ),
-  table: ({ children }) => (
+  table: ({ children }: React.ComponentProps<'table'>) => (
     <div className="table">
       <table>{children}</table>
     </div>
@@ -158,7 +162,7 @@ const markdownComponents: Components = {
 function Content({ n }: { n: Note }) {
   const body = n.body
     .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
-    .replace(/(!?)\[\[([^\]]+)]]/g, (_, bang, name) =>
+    .replace(/(!?)\[\[([^\]]+)]]/g, (_: string, bang: string, name: string) =>
       bang
         ? '![](' + encodeURIComponent(name.split('|')[0]) + ')'
         : '[' + (name.split('|')[1] || name) + '](/wiki/' + encodeURIComponent(name) + ')',
@@ -171,8 +175,8 @@ function Content({ n }: { n: Note }) {
         </Markdown>
       </NoteFiles.Provider>
       {n.files
-        .filter((x) => !n.body.includes(x.name.split('/').pop()!))
-        .map((a) => (
+        .filter((x: Asset) => !n.body.includes(x.name.split('/').pop()!))
+        .map((a: Asset) => (
           <AssetView key={a.id} a={a} />
         ))}
     </div>
@@ -235,7 +239,7 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
   return (
     <form
       className="note-editor"
-      onSubmit={(e) => {
+      onSubmit={(e: React.SubmitEvent<HTMLFormElement>) => {
         e.preventDefault()
         void save()
       }}
@@ -250,7 +254,11 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
         </header>
         <label>
           Title
-          <input required={!n} value={data.title} onChange={(e) => change({ title: e.target.value })} />
+          <input
+            required={!n}
+            value={data.title}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => change({ title: e.target.value })}
+          />
         </label>
         <label>
           Body (Markdown)
@@ -258,30 +266,34 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
             required={!n}
             rows={12}
             value={data.body}
-            onChange={(e) => change({ body: e.target.value })}
+            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => change({ body: e.target.value })}
           />
         </label>
-        <CollectionField value={data.folder} onChange={(folder) => change({ folder })} />
-        {noteSelects.map(([field, label, options]) => (
+        <CollectionField value={data.folder} onChange={(folder: string) => change({ folder })} />
+        {noteSelects.map(([field, label, options]: (typeof noteSelects)[number]) => (
           <label key={field}>
             {label}
             <Select
               value={data[field]}
               options={options}
-              onChange={(e) => change({ [field]: e.target.value })}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => change({ [field]: e.target.value })}
             />
           </label>
         ))}
-        <CommaListField label="Tags" values={data.tags} onChange={(tags) => change({ tags })} />
+        <CommaListField
+          label="Tags"
+          values={data.tags}
+          onChange={(tags: string[]) => change({ tags })}
+        />
         <CommaListField
           label="Aliases"
           values={data.aliases}
-          onChange={(aliases) => change({ aliases })}
+          onChange={(aliases: string[]) => change({ aliases })}
         />
         <Checkbox
           label="Allow AI and resurfacing"
           checked={data.allow}
-          onChange={(allow) => change({ allow })}
+          onChange={(allow: boolean) => change({ allow })}
         />
         <FileField label="Add attachment" multiple accept={attachmentAccept} onFiles={setFiles} />
         {conflict && (
@@ -300,12 +312,12 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
   )
 }
 function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
-  const [ids, set] = useState(() => c?.sources.map((x) => x.id) || [n.id])
+  const [ids, set] = useState(() => c?.sources.map((x: CardSource) => x.id) || [n.id])
   const [advanced, toggle] = useState(false)
   return (
     <form
       className="stack"
-      onSubmit={(e) => {
+      onSubmit={(e: React.SubmitEvent<HTMLFormElement>) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget)
         if (
@@ -317,26 +329,30 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
               question: String(f.get('question')),
               answer: String(f.get('answer')),
               type: f.get('type') as Card['type'],
-              sources: ids.map((id) => ({ id, v: note(s, id)!.v, quote: String(f.get(id)) })),
+              sources: ids.map((id: string) => ({ id, v: note(s, id)!.v, quote: String(f.get(id)) })),
             },
           })
         )
           close()
       }}
     >
-      <Select aria-label="Add source" value="" onChange={(e) => set([...ids, e.target.value])}>
+      <Select
+        aria-label="Add source"
+        value=""
+        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => set([...ids, e.target.value])}
+      >
         <option disabled value="">
           Add source…
         </option>
         {s.notes
-          .filter((x) => allowed(s, x) && !ids.includes(x.id))
-          .map((m) => (
+          .filter((x: Note) => allowed(s, x) && !ids.includes(x.id))
+          .map((m: Note) => (
             <option key={m.id} value={m.id}>
               {title(m)}
             </option>
           ))}
       </Select>
-      {ids.map((id) => (
+      {ids.map((id: string) => (
         <label key={id}>
           {note(s, id)?.title} · supporting passage{' '}
           <textarea
@@ -345,11 +361,11 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
             defaultValue={
               c?.stale
                 ? note(s, id)?.body
-                : c?.sources.find((x) => x.id === id)?.quote || note(s, id)?.body
+                : c?.sources.find((x: CardSource) => x.id === id)?.quote || note(s, id)?.body
             }
           />
           {id !== n.id && (
-            <button type="button" onClick={() => set(ids.filter((x) => x !== id))}>
+            <button type="button" onClick={() => set(ids.filter((x: string) => x !== id))}>
               Remove
             </button>
           )}
@@ -403,9 +419,9 @@ function Evidence({ n }: { n: Note }) {
   const go = useNavigate()
   const withCollection = useCollectionPath()
   const [params] = useSearchParams()
-  const mode = ['history', 'source', 'cards', 'create'].find((k) => params.has(k))
+  const mode = ['history', 'source', 'cards', 'create'].find((k: string) => params.has(k))
   const [card, set] = useState<Card>()
-  const cards = s.cards.filter((c) => c.sources.some((x) => x.id === n.id))
+  const cards = s.cards.filter((c: Card) => c.sources.some((x: CardSource) => x.id === n.id))
   const close = () => {
     set(undefined)
     go(withCollection(url(n)))
@@ -435,19 +451,19 @@ function Evidence({ n }: { n: Note }) {
       >
         {mode === 'source' &&
           s.captures
-            .filter((x) => n.captures.includes(x.id))
-            .map((x) => (
+            .filter((x: Capture) => n.captures.includes(x.id))
+            .map((x: Capture) => (
               <section key={x.id}>
                 <strong>
                   {x.source} · {new Date(x.at).toLocaleString()} · {x.language}
                 </strong>
                 <pre>{x.raw}</pre>
-                {x.files.map((a) => (
+                {x.files.map((a: Asset) => (
                   <AssetView key={a.id} a={a} />
                 ))}
                 {s.extracts
-                  ?.filter((item) => item.capture === x.id)
-                  .map((item) => (
+                  ?.filter((item: Extract) => item.capture === x.id)
+                  .map((item: Extract) => (
                     <section key={item.file.id}>
                       <h3>Extracted source</h3>
                       <p>{[item.title, item.author, item.published].filter(Boolean).join(' · ')}</p>
@@ -458,37 +474,43 @@ function Evidence({ n }: { n: Note }) {
               </section>
             ))}
         {mode === 'history' &&
-          [...n.history, n].reverse().map((v, i, all) => {
-            const before = versionLines(all[i + 1])
-            const after = versionLines(v)
-            const oldLines = new Set(before)
-            const newLines = new Set(after)
-            return (
-              <section key={v.v}>
-                <strong>
-                  v{v.v} · {v.author} · {new Date(v.at).toLocaleString()}
-                </strong>
-                <p>{v.captures.map((id) => s.captures.find((x) => x.id === id)?.source).join(', ')}</p>
-                <pre>
-                  {before.filter((x) => !newLines.has(x)).map((x) => '- ' + x + '\n')}
-                  {after.filter((x) => !oldLines.has(x)).map((x) => '+ ' + x + '\n')}
-                </pre>
-                {!!i && (
-                  <button
-                    onClick={() => {
-                      send({ op: 'save', id: n.id, v: n.v, data: v })
-                      close()
-                    }}
-                  >
-                    Restore v{v.v}
-                  </button>
-                )}
-              </section>
-            )
-          })}
+          [...n.history, n]
+            .reverse()
+            .map((v: Note['history'][number], i: number, all: Note['history']) => {
+              const before = versionLines(all[i + 1])
+              const after = versionLines(v)
+              const oldLines = new Set(before)
+              const newLines = new Set(after)
+              return (
+                <section key={v.v}>
+                  <strong>
+                    v{v.v} · {v.author} · {new Date(v.at).toLocaleString()}
+                  </strong>
+                  <p>
+                    {v.captures
+                      .map((id: string) => s.captures.find((x: Capture) => x.id === id)?.source)
+                      .join(', ')}
+                  </p>
+                  <pre>
+                    {before.filter((x: string) => !newLines.has(x)).map((x: string) => '- ' + x + '\n')}
+                    {after.filter((x: string) => !oldLines.has(x)).map((x: string) => '+ ' + x + '\n')}
+                  </pre>
+                  {!!i && (
+                    <button
+                      onClick={() => {
+                        send({ op: 'save', id: n.id, v: n.v, data: v })
+                        close()
+                      }}
+                    >
+                      Restore v{v.v}
+                    </button>
+                  )}
+                </section>
+              )
+            })}
         {mode === 'cards' && !card && (
           <>
-            {cards.map((c) => (
+            {cards.map((c: Card) => (
               <button key={c.id} onClick={() => set(c)}>
                 {c.stale ? 'Needs revision · ' : c.suspended ? 'Suspended · ' : ''}
                 {c.question}
@@ -528,7 +550,7 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
     [params] = useSearchParams()
   const back = loc.state?.back
   const editing = params.has('edit')
-  const raw = editing ? undefined : state.captures.find((x) => x.id === n.captures[0])
+  const raw = editing ? undefined : state.captures.find((x: Capture) => x.id === n.captures[0])
   const links = editing ? [] : related(state, n)
   return (
     <section className="reader" key={n.id}>
@@ -543,7 +565,9 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
             {n.folder}
           </Link>
           <ChevronRight aria-hidden="true" />
-          <span aria-current="page" title={title(n)}>{title(n)}</span>
+          <span aria-current="page" title={title(n)}>
+            {title(n)}
+          </span>
         </div>
         <Pin n={n} />
         <NoteActions note={n} label="More" />
@@ -571,7 +595,7 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
             </div>
             {n.tags.length > 0 && (
               <div className="note-tags">
-                {n.tags.map((t) => (
+                {n.tags.map((t: string) => (
                   <Link className="note-tag" key={t} to={'/library?tag=' + encodeURIComponent(t)}>
                     <b>#{t}</b>
                   </Link>
@@ -585,7 +609,7 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
                   Related notes
                   <ChevronRight aria-hidden="true" />
                 </summary>
-                {links.map((m) => (
+                {links.map((m: Note) => (
                   <Link key={m.id} to={withCollection(url(m))}>
                     <Link2 />
                     {title(m)}
@@ -612,7 +636,7 @@ function Suggestions({ n, state }: { n: Note; state: State }) {
     const other = a === n.id ? b : b === n.id ? a : undefined
     if (other && !suggestions.has(other)) suggestions.set(other, suggestion)
   }
-  return state.notes.map((m) => {
+  return state.notes.map((m: Note) => {
     if (m === n || !active(m)) return null
     const p = suggestions.get(m.id)
     if (!p && (!n.body || normalize(m.body) !== body)) return null
@@ -623,24 +647,26 @@ function Suggestions({ n, state }: { n: Note; state: State }) {
         <Link to={withCollection(url(m))}>{title(m)}</Link>
         <pre>{p?.quotes.join('\n') || m.body}</pre>
         <pre>+ {p?.a === n.id ? p.proposal : m.body}</pre>
-        {(['merge', 'link', 'separate', 'dismiss'] as const).map((action) => (
-          <button
-            key={action}
-            onClick={() =>
-              send({
-                op: 'relate',
-                id: n.id,
-                v: n.v,
-                target: m.id,
-                tv: m.v,
-                action,
-                proposal: p?.a === n.id ? p.proposal : undefined,
-              })
-            }
-          >
-            {action === 'separate' ? 'Keep separate' : action}
-          </button>
-        ))}
+        {(['merge', 'link', 'separate', 'dismiss'] as const).map(
+          (action: 'merge' | 'link' | 'dismiss' | 'separate') => (
+            <button
+              key={action}
+              onClick={() =>
+                send({
+                  op: 'relate',
+                  id: n.id,
+                  v: n.v,
+                  target: m.id,
+                  tv: m.v,
+                  action,
+                  proposal: p?.a === n.id ? p.proposal : undefined,
+                })
+              }
+            >
+              {action === 'separate' ? 'Keep separate' : action}
+            </button>
+          ),
+        )}
       </section>
     )
   })
@@ -655,8 +681,10 @@ function WikiIndex({ notes }: { notes: Note[] }) {
     () =>
       open
         ? notes
-            .filter((n) => active(n) && inCollection(n.folder, 'Wiki'))
-            .sort((a, b) => a.folder.localeCompare(b.folder) || title(a).localeCompare(title(b)))
+            .filter((n: Note) => active(n) && inCollection(n.folder, 'Wiki'))
+            .sort(
+              (a: Note, b: Note) => a.folder.localeCompare(b.folder) || title(a).localeCompare(title(b)),
+            )
         : [],
     [notes, open],
   )
@@ -666,7 +694,7 @@ function WikiIndex({ notes }: { notes: Note[] }) {
         Wiki index
       </button>
       <Modal title="Wiki index" open={open} onClose={() => setOpen(false)}>
-        {articles.map((n, i) => (
+        {articles.map((n: Note, i: number) => (
           <Fragment key={n.id}>
             {articles[i - 1]?.folder !== n.folder && <h3>{n.folder}</h3>}
             <Link to={url(n) + '?folder=' + encodeURIComponent(n.folder)} onClick={() => setOpen(false)}>
@@ -706,7 +734,7 @@ export default function Library() {
     let current = true
     const timer = setTimeout(() => {
       void api<string[]>('search', { q })
-        .then((ids) => {
+        .then((ids: string[]) => {
           if (current) rank({ query: q, ids: new Set(ids) })
         })
         .catch(() => {}) // Local matches still work offline.
@@ -722,7 +750,7 @@ export default function Library() {
   const folders = useMemo(() => collections({ includeInbox: true }), [notes, s.prefs.folders])
   const list = useMemo(() => {
     const term = normalize(deferred)
-    const filtered = notes.filter((n) => {
+    const filtered = notes.filter((n: Note) => {
       if (folder && folder !== n.folder) return false
       if (tag && !n.tags.includes(tag)) return false
       const visible =
@@ -732,7 +760,7 @@ export default function Library() {
             (category === 'All notes' || category === n.type || (category === 'Bookmarks' && n.pin))
       return visible && (!term || hits?.has(n.id) || normalize(searchText(n)).includes(term))
     })
-    filtered.sort((a, b) => b.at - a.at)
+    filtered.sort((a: Note, b: Note) => b.at - a.at)
     return reverse ? filtered.reverse() : filtered
   }, [notes, deferred, hits, folder, tag, category, reverse])
   const n = id ? note(s, id) : list[0]
@@ -761,7 +789,7 @@ export default function Library() {
             aria-label="Search notes"
             placeholder="Search notes"
             value={q}
-            onChange={(e) => set((query = e.target.value))}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => set((query = e.target.value))}
           />
         </label>
         <header>
@@ -771,7 +799,7 @@ export default function Library() {
             <select
               aria-label="Filter"
               value={folder ? 'folder:' + folder : category}
-              onChange={(e) => {
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
                 const next = e.target.value
                 if (next.startsWith('folder:')) {
                   go('/library?folder=' + encodeURIComponent(next.slice(7)))
@@ -781,18 +809,18 @@ export default function Library() {
                 }
               }}
             >
-              {['All notes', 'Bookmarks', 'Archived'].map((k) => (
+              {['All notes', 'Bookmarks', 'Archived'].map((k: string) => (
                 <option key={k}>{k}</option>
               ))}
               <optgroup label="Collections">
-                {folders.map((f) => (
+                {folders.map((f: string) => (
                   <option key={f} value={'folder:' + f}>
                     {f}
                   </option>
                 ))}
               </optgroup>
               <optgroup label="Note types">
-                {kinds.map((type) => (
+                {kinds.map((type: Note['type']) => (
                   <option key={type}>{type}</option>
                 ))}
               </optgroup>
@@ -808,7 +836,10 @@ export default function Library() {
             {reverse ? <ArrowUp /> : <ArrowDown />}
           </button>
         </header>
-        <div ref={ref} onScroll={(e) => (scroll = e.currentTarget.scrollTop)}>
+        <div
+          ref={ref}
+          onScroll={(e: React.UIEvent<HTMLDivElement, UIEvent>) => (scroll = e.currentTarget.scrollTop)}
+        >
           <NoteRows list={list} selected={n} today={day(Date.now(), zone)} timeZone={zone} />
         </div>
       </section>
@@ -842,7 +873,7 @@ const NoteRows = memo(function NoteRows({
   const when = useMemo(() => noteTimeFormatter(today, timeZone), [today, timeZone])
   return (
     <>
-      {list.map((m) => (
+      {list.map((m: Note) => (
         <Link to={withCollection(url(m))} key={m.id} aria-current={selected === m ? 'page' : undefined}>
           <NoteSummary note={m} time={when(m.at)} preview />
         </Link>

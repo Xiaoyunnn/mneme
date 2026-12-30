@@ -35,13 +35,15 @@ export async function readPdf(bytes: Buffer, pages: Record<number, string>, scan
       if (text === undefined) {
         const content = await page.getTextContent()
         text = content.items
-          .map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : ''))
+          .map((item: (typeof content.items)[number]) =>
+            'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '',
+          )
           .join('')
           .trim()
         const sparse =
           text.length < 60 &&
           (await page.getOperatorList()).fnArray.some(
-            (op) => op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject,
+            (op: number) => op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject,
           )
         if (sparse) {
           if (scan && !pageToScan) pageToScan = i

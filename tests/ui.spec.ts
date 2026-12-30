@@ -1,5 +1,7 @@
-import { test, expect } from '@playwright/test'
-test.beforeEach(async ({ page }) => {
+import { type Dialog, type Page, test, expect } from '@playwright/test'
+type PageFixture = { page: Page }
+
+test.beforeEach(async ({ page }: PageFixture) => {
   await page.clock.setFixedTime(new Date('2026-12-28T02:24:00Z'))
   await page.goto('/')
   await expect(page.getByText('5 cards ready')).toBeVisible()
@@ -10,7 +12,7 @@ test.beforeEach(async ({ page }) => {
     await i.decode()
   })
 })
-test('Mobile navigation stays compact and clear of the Library', async ({ page: p }) => {
+test('Mobile navigation stays compact and clear of the Library', async ({ page: p }: PageFixture) => {
   await p.goto('/library')
   const bar = p.locator('.bottom')
   for (const width of [320, 390, 800]) {
@@ -18,7 +20,7 @@ test('Mobile navigation stays compact and clear of the Library', async ({ page: 
     await expect(bar).toHaveCSS('height', '60px')
     await expect(bar.locator('nav a')).toHaveCount(5)
     await expect(bar.locator('a[href="/settings"] svg.lucide-settings')).toBeInViewport()
-    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await bar.evaluate((el: HTMLElement | SVGElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await expect(bar.locator('nav a').first()).toHaveCSS('font-size', '9.6px')
     await expect(bar.locator('nav a').first()).toHaveCSS('height', '59px')
     const library = (await p.locator('.library').boundingBox())!
@@ -33,28 +35,31 @@ test('Mobile navigation stays compact and clear of the Library', async ({ page: 
   await expect(bar).toBeHidden()
   await expect(p.locator('aside a[href="/settings"] svg.lucide-settings')).toHaveCount(1)
 })
-test('Only the desktop collection list scrolls inside the sidebar', async ({ page: p }) => {
+test('Only the desktop collection list scrolls inside the sidebar', async ({ page: p }: PageFixture) => {
   const list = p.locator('aside .folders')
   await p.setViewportSize({ width: 1280, height: 900 })
-  await list.evaluate((el) => {
+  await list.evaluate((el: HTMLElement | SVGElement) => {
     for (let i = 0; i < 30; i++) el.append(el.firstElementChild!.cloneNode(true))
   })
   for (const height of [900, 721, 650, 480]) {
     await p.setViewportSize({ width: 1280, height })
-    const positions = () => p.locator('aside > :not(.folders)').evaluateAll((items) =>
-      items.map((el) => el.getBoundingClientRect().y),
-    )
-    await list.evaluate((el) => (el.scrollTop = 0))
-    expect(await p.locator('aside').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true)
+    const positions = () =>
+      p
+        .locator('aside > :not(.folders)')
+        .evaluateAll((items: (HTMLElement | SVGElement)[]) =>
+          items.map((el: HTMLElement | SVGElement) => el.getBoundingClientRect().y),
+        )
+    await list.evaluate((el: HTMLElement | SVGElement) => (el.scrollTop = 0))
+    expect(await p.locator('aside').evaluate((el: HTMLElement | SVGElement) => el.scrollHeight <= el.clientHeight)).toBe(true)
     const before = await positions()
     await list.locator('a').last().scrollIntoViewIfNeeded()
-    expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await list.evaluate((el: HTMLElement | SVGElement) => el.scrollTop)).toBeGreaterThan(0)
     expect(await positions()).toEqual(before)
     await expect(p.locator('aside footer a')).toBeInViewport({ ratio: 1 })
     await expect(list.locator('a').last()).toBeInViewport({ ratio: 0.97 })
   }
 })
-test('screens', async ({ page: p }) => {
+test('screens', async ({ page: p }: PageFixture) => {
   const snap = async (n: string) => {
     await p.waitForTimeout(200)
     await p.screenshot({ path: 'screens/' + n + '.png' })
@@ -76,7 +81,7 @@ test('screens', async ({ page: p }) => {
   await p.reload()
   await expect(p.getByText('Card 3 of 5')).toBeVisible()
 })
-test('Home, flashcards and page headings scale down on phones', async ({ page: p }) => {
+test('Home, flashcards and page headings scale down on phones', async ({ page: p }: PageFixture) => {
   const checkSizes = async (sizes: Record<string, [number, number]>) => {
     for (const width of [1440, 390, 320]) {
       await p.setViewportSize({ width, height: 844 })
@@ -105,21 +110,21 @@ test('Home, flashcards and page headings scale down on phones', async ({ page: p
   await p.goto('/settings')
   await checkSizes({ '.page h1': [36, 26], '.page h2': [22, 19] })
 })
-test('Flashcard questions and answers use the full width inside the padding', async ({ page: p }) => {
+test('Flashcard questions and answers use the full width inside the padding', async ({ page: p }: PageFixture) => {
   await p.getByText('Start review').click()
   await p.getByText('Show answer').click()
   const card = p.locator('.review .question')
   for (const width of [1440, 390, 320]) {
     await p.setViewportSize({ width, height: 844 })
-    const contentWidth = await card.locator('header').evaluate((el) => el.clientWidth)
+    const contentWidth = await card.locator('header').evaluate((el: HTMLElement | SVGElement) => el.clientWidth)
     await expect(card.locator('h2')).toHaveCSS('text-wrap', 'wrap')
     for (const selector of ['h2', 'p']) {
       const text = card.locator(selector).first()
-      expect(await text.evaluate((el) => el.clientWidth)).toBe(contentWidth)
+      expect(await text.evaluate((el: HTMLElement | SVGElement) => el.clientWidth)).toBe(contentWidth)
     }
   }
 })
-test('Note titles and Markdown use responsive font sizes', async ({ page: p }) => {
+test('Note titles and Markdown use responsive font sizes', async ({ page: p }: PageFixture) => {
   await p.goto('/library/new')
   await p.getByLabel('Title').fill('Font sizes')
   const blocks = [
@@ -161,7 +166,7 @@ test('Note titles and Markdown use responsive font sizes', async ({ page: p }) =
     await expect(body.locator('.footnotes p')).toHaveCSS('font-size', '12px')
   }
 })
-test('Markdown spacing and long code stay within the note reader', async ({ page: p }) => {
+test('Markdown spacing and long code stay within the note reader', async ({ page: p }: PageFixture) => {
   await p.goto('/library/new')
   await p.getByLabel('Title').fill('Spacing sample')
   const blocks = [
@@ -204,11 +209,11 @@ test('Markdown spacing and long code stay within the note reader', async ({ page
       await expect(link).toHaveCSS('text-decoration-style', 'dashed')
       await expect(link).toHaveCSS('text-underline-offset', '3px')
     }
-    expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-    expect(await body.locator('pre').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+    expect(await body.evaluate((el: HTMLElement | SVGElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await body.locator('pre').evaluate((el: HTMLElement | SVGElement) => el.scrollWidth > el.clientWidth)).toBe(true)
   }
 })
-test('Related notes shows regular links and disappears for unlinked notes', async ({ page: p }) => {
+test('Related notes shows regular links and disappears for unlinked notes', async ({ page: p }: PageFixture) => {
   await p.getByText('View all').click()
   await p.locator('.list').getByText('Why volume totals can disagree').click()
   const heading = p.getByText('Related notes', { exact: true })
@@ -234,7 +239,7 @@ test('Related notes shows regular links and disappears for unlinked notes', asyn
   await expect(p.locator('.reader h1')).toHaveText(unlinked)
   await expect(heading).toHaveCount(0)
 })
-test('Library sort arrow follows the note order on desktop and mobile', async ({ page: p }) => {
+test('Library sort arrow follows the note order on desktop and mobile', async ({ page: p }: PageFixture) => {
   await p.getByText('View all').click()
   const sort = p.getByRole('button', { name: 'Reverse order' })
   const notes = p.locator('.list strong')
@@ -251,9 +256,7 @@ test('Library sort arrow follows the note order on desktop and mobile', async ({
     await expect(notes).toHaveText(original)
   }
 })
-test('Search clicks and shortcuts focus and select the query even inside Library', async ({
-  page: p,
-}) => {
+test('Search clicks and shortcuts focus and select the query even inside Library', async ({ page: p }: PageFixture) => {
   const box = p.getByRole('textbox', { name: 'Search notes' })
   const search = p.locator('label.search')
   await p.keyboard.press('Meta+k')
@@ -270,7 +273,7 @@ test('Search clicks and shortcuts focus and select the query even inside Library
   await p.locator('aside a.search').click()
   await expect(box).toBeFocused()
   await p.keyboard.type('ClickHouse')
-  await expect(p.locator('.list strong')).toHaveText(/ClickHouse/)
+  await expect(p.locator('.list strong')).toHaveText([/ClickHouse/])
   await p.getByLabel('Filter').selectOption('Bookmarks')
   await p.keyboard.press('Control+k')
   await expect(box).toBeFocused()
@@ -285,7 +288,7 @@ test('Search clicks and shortcuts focus and select the query even inside Library
   await p.setViewportSize({ width: 1440, height: 960 })
   await expect(p.getByText('No matching notes.')).toHaveCSS('text-align', 'center')
 })
-test('Reader breadcrumb uses current collection and title independently of the imported path', async ({ page: p }) => {
+test('Reader breadcrumb uses current collection and title independently of the imported path', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1280, height: 800 })
   await p.goto('/library')
   await p.locator('.list strong').filter({ hasText: 'Why volume totals can disagree' }).click()
@@ -303,12 +306,12 @@ test('Reader breadcrumb uses current collection and title independently of the i
     await p.setViewportSize({ width, height: 800 })
     await expect(current).toBeVisible()
     await expect(current).toHaveCSS('text-overflow', 'ellipsis')
-    expect(await p.locator('.reader > header').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await p.locator('.reader > header').evaluate((el: HTMLElement | SVGElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
   }
   await trail.getByRole('link').click()
   await expect(p.getByLabel('Filter')).toHaveValue('folder:Trading')
 })
-test('opening and editing notes keeps the Library in the selected collection', async ({ page: p }) => {
+test('opening and editing notes keeps the Library in the selected collection', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1280, height: 800 })
   await p.locator('.folders a').filter({ hasText: 'Trading' }).click()
   const filter = p.getByLabel('Filter', { exact: true })
@@ -340,7 +343,7 @@ test('opening and editing notes keeps the Library in the selected collection', a
   await filter.selectOption('All notes')
   await expect(titles).toHaveCount(15)
 })
-test('Collections share one colour and each note type has its own in both themes', async ({ page: p }) => {
+test('Collections share one colour and each note type has its own in both themes', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1280, height: 800 })
   await expect(p.locator('.recent .note-type svg')).toHaveCount(4)
   await expect(p.locator('.recent .marker svg')).toHaveCount(0)
@@ -351,22 +354,28 @@ test('Collections share one colour and each note type has its own in both themes
   const rows = p.locator('.list .note-type')
   await expect(rows).toHaveCount(16)
   const types = await p.locator('optgroup[label="Note types"] option').allTextContents()
-  await rows.evaluateAll((items, types) => {
-    types.forEach((type, i) => items[i].setAttribute('data-type', type))
+  await rows.evaluateAll((items: (HTMLElement | SVGElement)[], types: string[]) => {
+    types.forEach((type: string, i: number) => items[i].setAttribute('data-type', type))
   }, types)
   for (const colorScheme of ['light', 'dark'] as const) {
     await p.emulateMedia({ colorScheme })
     const primary = colorScheme === 'light' ? 'rgb(19, 88, 82)' : 'rgb(148, 222, 203)'
     const markers = p.locator('.marker, .marker svg')
-    await expect.poll(() => markers.evaluateAll((items) =>
-      [...new Set(items.map((el) => getComputedStyle(el).color))],
-    )).toEqual([primary])
-    const colors = await rows.evaluateAll((items) => items.map((el) => getComputedStyle(el).color))
+    await expect
+      .poll(() =>
+        markers.evaluateAll((items: (HTMLElement | SVGElement)[]) => [
+          ...new Set(items.map((el: HTMLElement | SVGElement) => getComputedStyle(el).color)),
+        ]),
+      )
+      .toEqual([primary])
+    const colors = await rows.evaluateAll((items: (HTMLElement | SVGElement)[]) =>
+      items.map((el: HTMLElement | SVGElement) => getComputedStyle(el).color),
+    )
     expect(new Set(colors).size).toBe(types.length)
     expect(colors).not.toContain(primary)
   }
 })
-test('sidebar collection icons stay on the first line of a wrapped title', async ({ page: p }) => {
+test('sidebar collection icons stay on the first line of a wrapped title', async ({ page: p }: PageFixture) => {
   const title = 'Research notes and reference material'
   await p.getByRole('button', { name: 'Add collection' }).click()
   await p.getByLabel('Collection name').fill(title)
@@ -378,7 +387,7 @@ test('sidebar collection icons stay on the first line of a wrapped title', async
   expect(box.height).toBeGreaterThan(icon.height * 1.5)
   expect(icon.y).toBe(box.y)
 })
-test('deleting a collection requires confirmation and permanently removes its notes', async ({ page: p }) => {
+test('deleting a collection requires confirmation and permanently removes its notes', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1280, height: 900 })
   const dialog = p.getByRole('dialog')
   const folders = p.locator('.folders .marker')
@@ -408,9 +417,7 @@ test('deleting a collection requires confirmation and permanently removes its no
   await p.reload()
   await expect(folders).toHaveText(['Engineering', 'Ideas', 'Markets', 'Personal'])
   await expect(p.locator('.breadcrumb a')).toHaveText('Markets')
-  await expect(p.locator('optgroup[label="Collections"] option')).toHaveText([
-    'Engineering', 'Ideas', 'Inbox', 'Markets', 'Personal',
-  ])
+  await expect(p.locator('optgroup[label="Collections"] option')).toHaveText(['Engineering', 'Ideas', 'Inbox', 'Markets', 'Personal'])
   await expect(p.getByRole('button', { name: 'Manage Trading' })).toHaveCount(0)
   await expect(p.locator('.list strong')).toHaveCount(6)
   await p.setViewportSize({ width: 390, height: 844 })
@@ -429,32 +436,40 @@ test('deleting a collection requires confirmation and permanently removes its no
   await expect(p.getByRole('option', { name: 'Markets' })).toHaveCount(0)
   await p.getByLabel('Filter').selectOption('Inbox')
   await expect(p.locator('.list strong')).toHaveCount(0)
-  await expect(p.getByLabel('Filter').locator('option').filter({ hasText: /^Trash$/ })).toHaveCount(0)
+  await expect(
+    p
+      .getByLabel('Filter')
+      .locator('option')
+      .filter({ hasText: /^Trash$/ }),
+  ).toHaveCount(0)
   await p.getByLabel('Filter').selectOption('All notes')
   await p.getByLabel('Search notes').fill('Why volume totals can disagree')
   await expect(p.locator('.list strong')).toHaveCount(0)
 })
-test('a confirmed note deletion removes the note and cards without a Trash copy', async ({
-  page: p,
-}) => {
+test('a confirmed note deletion removes the note and cards without a Trash copy', async ({ page: p }: PageFixture) => {
   await p.goto('/library')
   const target = p.locator('.list strong').filter({ hasText: 'Why volume totals can disagree' })
   await target.click()
   await p.getByLabel('More', { exact: true }).click()
   const remove = p.getByRole('button', { name: 'Delete permanently' })
-  p.once('dialog', (dialog) => dialog.dismiss())
+  p.once('dialog', (dialog: Dialog) => dialog.dismiss())
   await remove.click()
   await expect(target).toHaveCount(1)
-  p.once('dialog', (dialog) => dialog.accept())
+  p.once('dialog', (dialog: Dialog) => dialog.accept())
   await remove.click()
   await expect(target).toHaveCount(0)
   await p.reload()
   await expect(p.locator('.list strong')).toHaveCount(14)
-  await expect(p.getByLabel('Filter').locator('option').filter({ hasText: /^Trash$/ })).toHaveCount(0)
+  await expect(
+    p
+      .getByLabel('Filter')
+      .locator('option')
+      .filter({ hasText: /^Trash$/ }),
+  ).toHaveCount(0)
   await p.goto('/')
   await expect(p.getByText('3 cards ready')).toBeVisible()
 })
-test('Trusted device checkbox aligns with the first line of its label', async ({ page: p }) => {
+test('Trusted device checkbox aligns with the first line of its label', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const checkbox = p.getByRole('checkbox', { name: /Trusted device/ })
   for (const width of [1440, 320]) {
@@ -463,7 +478,7 @@ test('Trusted device checkbox aligns with the first line of its label', async ({
     expect((await checkbox.boundingBox())!.y).toBe((await label.boundingBox())!.y + 2)
   }
 })
-test('Daily cards and Delivery time share a row and save independently', async ({ page: p }) => {
+test('Daily cards and Delivery time share a row and save independently', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const cards = p.getByLabel('Daily cards')
   const time = p.getByLabel('Delivery time')
@@ -490,7 +505,7 @@ test('Daily cards and Delivery time share a row and save independently', async (
   await expect(cards).toHaveValue('7')
   await expect(time).toHaveValue('09:30')
 })
-test('Source ingestion is opt-in and persists each preference independently', async ({ page: p }) => {
+test('Source ingestion is opt-in and persists each preference independently', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const labels = [
     'Extract public website articles',
@@ -509,12 +524,11 @@ test('Source ingestion is opt-in and persists each preference independently', as
   }
   await p.reload()
   for (const label of labels.slice(0, 2)) await expect(field(label)).toBeChecked()
-  for (const label of [...labels.slice(2), 'Enable AI', 'Telegram access'])
-    await expect(field(label)).not.toBeChecked()
+  for (const label of [...labels.slice(2), 'Enable AI', 'Telegram access']) await expect(field(label)).not.toBeChecked()
   await p.setViewportSize({ width: 320, height: 844 })
   expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
-test('Settings saves exclusions on blur and keeps preferences independent', async ({ page: p }) => {
+test('Settings saves exclusions on blur and keeps preferences independent', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const excluded = p.getByLabel('Excluded collections')
   const telegram = p.getByRole('checkbox', { name: 'Telegram access' })
@@ -528,7 +542,7 @@ test('Settings saves exclusions on blur and keeps preferences independent', asyn
   await expect(telegram).toBeChecked()
   await expect(delivery).not.toBeChecked()
 })
-test('Settings reports unavailable server actions in the local demo', async ({ page: p }) => {
+test('Settings reports unavailable server actions in the local demo', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const notice = p.locator('.notice')
   for (const name of ['Test delivery', 'Issue or rotate mirror token', 'Revoke mirror token']) {
@@ -538,7 +552,7 @@ test('Settings reports unavailable server actions in the local demo', async ({ p
     await expect(notice).toBeHidden()
   }
 })
-test('Settings actions stay compact with paired exports and mirror controls', async ({ page: p }) => {
+test('Settings actions stay compact with paired exports and mirror controls', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const settings = p.getByRole('main')
   const signOut = settings.getByRole('button', { name: 'Sign out' })
@@ -556,7 +570,10 @@ test('Settings actions stay compact with paired exports and mirror controls', as
     for (const button of await settings.locator('button').all()) {
       const name = (await button.textContent())?.trim() ?? ''
       const soft = name === 'Refresh' || name.endsWith('Sync now')
-      const background = name === 'Sign out' || (await button.getAttribute('aria-label')) === 'Delete failed job' ? 'rgb(136, 41, 27)' : 'rgb(19, 88, 82)'
+      const background =
+        name === 'Sign out' || (await button.getAttribute('aria-label')) === 'Delete failed job'
+          ? 'rgb(136, 41, 27)'
+          : 'rgb(19, 88, 82)'
       await expect(button).toHaveCSS('background-color', soft ? 'rgb(230, 241, 235)' : background)
       await expect(button).toHaveCSS('color', soft ? 'rgb(19, 88, 82)' : 'rgb(255, 255, 255)')
       const box = await button.boundingBox()
@@ -585,7 +602,7 @@ test('Settings actions stay compact with paired exports and mirror controls', as
     await expect(signOut).toHaveCSS('background-color', 'rgb(110, 32, 22)')
   }
 })
-test('capture, search, manual card and export', async ({ page: p }) => {
+test('capture, search, manual card and export', async ({ page: p }: PageFixture) => {
   await p.getByLabel('Capture a thought').fill('一分钟成交量 daily bar')
   await p.getByLabel('Send').click()
   await p.getByText('View all').click()
@@ -602,7 +619,7 @@ test('capture, search, manual card and export', async ({ page: p }) => {
   const file = await waiting
   expect(file.suggestedFilename()).toBe('Mneme.json')
 })
-test('completed review returns to Today with a shortcut to Library', async ({ page: p }) => {
+test('completed review returns to Today with a shortcut to Library', async ({ page: p }: PageFixture) => {
   await p.getByText('Start review').click()
   await p.getByText('Show answer').click()
   await p.locator('.question a').first().click()
@@ -614,7 +631,7 @@ test('completed review returns to Today with a shortcut to Library', async ({ pa
   await p.getByRole('link', { name: 'Browse library' }).click()
   await expect(p).toHaveURL(/\/library$/)
 })
-test('Rediscover bookmarks, keyboard and responsive dark theme', async ({ page: p }) => {
+test('Rediscover bookmarks, keyboard and responsive dark theme', async ({ page: p }: PageFixture) => {
   const bookmark = p.locator('.rediscover').getByLabel('Bookmark')
   await bookmark.click()
   await expect(bookmark).toHaveAttribute('aria-pressed', 'true')
@@ -634,7 +651,7 @@ test('Rediscover bookmarks, keyboard and responsive dark theme', async ({ page: 
   }
   await expect(p.getByText('5 cards ready')).toBeVisible()
 })
-test('hover highlights are padded and rounded without moving content', async ({ page: p }) => {
+test('hover highlights are padded and rounded without moving content', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1440, height: 960 })
   const brand = p.locator('aside .brand')
   await brand.hover()
@@ -645,7 +662,7 @@ test('hover highlights are padded and rounded without moving content', async ({ 
     await target.hover()
     await expect(target).toHaveCSS('background-color', 'rgb(230, 241, 235)')
     expect(await target.boundingBox()).toEqual(before)
-    const [radius, left, right] = await target.evaluate((el) => {
+    const [radius, left, right] = await target.evaluate((el: HTMLElement | SVGElement) => {
       const css = getComputedStyle(el)
       return [css.borderTopLeftRadius, css.paddingLeft, css.paddingRight].map(parseFloat)
     })
@@ -654,7 +671,7 @@ test('hover highlights are padded and rounded without moving content', async ({ 
     expect(Math.min(left, right)).toBeGreaterThan(0)
   }
 })
-test('Collection picker filters, accepts new names and supports keyboard selection', async ({ page: p }) => {
+test('Collection picker filters, accepts new names and supports keyboard selection', async ({ page: p }: PageFixture) => {
   await p.goto('/library/new')
   const field = p.getByRole('combobox', { name: 'Collection', exact: true })
   const list = p.getByRole('listbox', { name: 'Collections' })
@@ -664,7 +681,7 @@ test('Collection picker filters, accepts new names and supports keyboard selecti
   await field.click()
   await expect(options).toHaveText(['Engineering', 'Ideas', 'Inbox', 'Personal', 'Trading'])
   await expect(list.getByRole('option', { selected: true })).toHaveText('Inbox')
-  await expect(list).toHaveCSS('width', await field.evaluate((el) => getComputedStyle(el).width))
+  await expect(list).toHaveCSS('width', await field.evaluate((el: HTMLElement | SVGElement) => getComputedStyle(el).width))
   await p.keyboard.type('eEr')
   await expect(options.first()).toHaveText('Engineering')
   await expect(list.getByText('Trading')).toHaveCount(0)
@@ -694,7 +711,7 @@ test('Collection picker filters, accepts new names and supports keyboard selecti
   await expect(list).toBeHidden()
   await expect(p.getByRole('combobox', { name: 'Type', exact: true })).toBeFocused()
 })
-test('Library groups selectable collections under a small muted heading', async ({ page: p }) => {
+test('Library groups selectable collections under a small muted heading', async ({ page: p }: PageFixture) => {
   await p.goto('/library')
   const filter = p.getByLabel('Filter')
   await expect(filter.locator('optgroup')).toHaveCount(2)
@@ -722,7 +739,7 @@ test('Library groups selectable collections under a small muted heading', async 
   await filter.selectOption('Archived')
   await expect(filter).toHaveValue('Archived')
 })
-test('Library note type badges follow edits and filtering', async ({ page: p }) => {
+test('Library note type badges follow edits and filtering', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1280, height: 800 })
   await p.goto('/library')
   const row = p.locator('.list .note-info').first()
@@ -738,13 +755,13 @@ test('Library note type badges follow edits and filtering', async ({ page: p }) 
     expect(collection.x + collection.width).toBeLessThan(type.x)
     expect(type.x + type.width).toBeLessThan(date.x)
     expect(Math.abs(type.y + type.height / 2 - collection.y - collection.height / 2)).toBeLessThan(1)
-    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await row.evaluate((el: HTMLElement | SVGElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
   }
   await p.setViewportSize({ width: 1280, height: 800 })
   const badge = p.locator('.reader article .note-type')
   await expect(badge).toHaveCount(0)
   await expect(tag).toHaveText('Knowledge')
-  const color = await tag.evaluate((el) => getComputedStyle(el).color)
+  const color = await tag.evaluate((el: HTMLElement | SVGElement) => getComputedStyle(el).color)
   await p.getByLabel('Edit', { exact: true }).click()
   await p.getByRole('combobox', { name: 'Type', exact: true }).selectOption('Decision')
   await p.getByRole('button', { name: 'Save', exact: true }).click()
@@ -754,7 +771,7 @@ test('Library note type badges follow edits and filtering', async ({ page: p }) 
   await expect(p.locator('.list .note-type')).toHaveText(['Decision'])
   await expect(tag.locator('svg')).toHaveClass(/lucide-circle-check/)
   await expect(tag.locator('svg')).toHaveCSS('width', '16px')
-  const decisionColor = await tag.evaluate((el) => getComputedStyle(el).color)
+  const decisionColor = await tag.evaluate((el: HTMLElement | SVGElement) => getComputedStyle(el).color)
   const noteTitle = await p.locator('.list strong').innerText()
   await p.locator('.list strong').click()
   await p.setViewportSize({ width: 390, height: 844 })
@@ -767,7 +784,7 @@ test('Library note type badges follow edits and filtering', async ({ page: p }) 
   await expect(recent).toHaveCSS('color', decisionColor)
   await expect(recent.locator('svg')).toHaveClass(/lucide-circle-check/)
 })
-test('select menus keep the editor styling and native controls', async ({ page: p }) => {
+test('select menus keep the editor styling and native controls', async ({ page: p }: PageFixture) => {
   await p.goto('/library/new')
   const supportsPicker = await p.evaluate(() => CSS.supports('appearance: base-select'))
   if (supportsPicker) {
@@ -777,7 +794,7 @@ test('select menus keep the editor styling and native controls', async ({ page: 
       const select = p.getByRole('combobox', { name: label, exact: true })
       await select.click()
       await expect(select).toHaveCSS('appearance', 'base-select')
-      const menu = await select.evaluate((el) => {
+      const menu = await select.evaluate((el: HTMLElement | SVGElement) => {
         const style = getComputedStyle(el, '::picker(select)')
         return [el.matches(':open'), style.borderRadius, style.backgroundColor]
       })
@@ -786,7 +803,7 @@ test('select menus keep the editor styling and native controls', async ({ page: 
     }
   }
 })
-test('File fields display a placeholder and selected filenames', async ({ page: p }) => {
+test('File fields display a placeholder and selected filenames', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 440, height: 956 })
   await p.goto('/library/new')
   for (const label of ['Add attachment', 'Preview vault ZIP', 'Restore JSON', 'Companion ZIP']) {
@@ -811,7 +828,7 @@ test('File fields display a placeholder and selected filenames', async ({ page: 
     await expect(display).toHaveText('No file chosen')
   }
 })
-test('rounded checkboxes work with the keyboard and label in both themes', async ({ page: p }) => {
+test('rounded checkboxes work with the keyboard and label in both themes', async ({ page: p }: PageFixture) => {
   await p.goto('/library/new')
   const checkbox = p.getByRole('checkbox', { name: 'Allow AI and resurfacing' })
   for (const colorScheme of ['light', 'dark'] as const) {
@@ -824,7 +841,7 @@ test('rounded checkboxes work with the keyboard and label in both themes', async
     await expect(checkbox).toBeChecked()
   }
 })
-test('a new note requires both fields and closing discards the draft on mobile', async ({ page: p }) => {
+test('a new note requires both fields and closing discards the draft on mobile', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 390, height: 844 })
   await p.goto('/library?folder=Trading')
   const newNote = p.getByRole('button', { name: 'New note' })
@@ -886,9 +903,7 @@ test('a new note requires both fields and closing discards the draft on mobile',
   await expect(title).toHaveValue('')
   await expect(body).toHaveValue('')
 })
-test('explicit save, discard edits, review card from two sources and history restore', async ({
-  page: p,
-}) => {
+test('explicit save, discard edits, review card from two sources and history restore', async ({ page: p }: PageFixture) => {
   await p.getByText('New note', { exact: true }).first().click()
   await p.getByLabel('Title').fill('Discard from Today')
   await p.getByLabel('Markdown').fill('Should never reach the library')
@@ -925,7 +940,7 @@ test('explicit save, discard edits, review card from two sources and history res
   await p.getByText('Restore v1').click()
   await expect(p.getByText('观察到成交量不同', { exact: true }).last()).toBeVisible()
 })
-test('Obsidian preview, duplicate import, image and aliases', async ({ page: p }) => {
+test('Obsidian preview, duplicate import, image and aliases', async ({ page: p }: PageFixture) => {
   const { zipSync, strToU8 } = await import('fflate')
   const { readFileSync } = await import('node:fs')
   const zip = {
@@ -933,9 +948,7 @@ test('Obsidian preview, duplicate import, image and aliases', async ({ page: p }
     mimeType: 'application/zip',
     buffer: Buffer.from(
       zipSync({
-        '交易/新笔记.md': strToU8(
-          '---\naliases: [测试别名]\n---\n#private [[Other note]] ![[picture.png]]',
-        ),
+        '交易/新笔记.md': strToU8('---\naliases: [测试别名]\n---\n#private [[Other note]] ![[picture.png]]'),
         'Other note.md': strToU8('Original source note.'),
         'picture.png': readFileSync('public/192.png'),
         '.obsidian/test.md': new Uint8Array(),
@@ -959,7 +972,7 @@ test('Obsidian preview, duplicate import, image and aliases', async ({ page: p }
   }
   await p.getByLabel('Restore JSON').setInputFiles(pair[1])
   await p.getByLabel('Companion ZIP').setInputFiles(pair[0])
-  p.once('dialog', (d) => d.accept())
+  p.once('dialog', (d: Dialog) => d.accept())
   await p.getByText('Restore backup').click()
   await expect(p.getByText('Done', { exact: true })).toBeVisible()
   await p.goto('/library')
@@ -976,7 +989,7 @@ test('Obsidian preview, duplicate import, image and aliases', async ({ page: p }
   await expect(p.locator('.prose img')).toHaveAttribute('src', imageUrl!)
 })
 
-test('Demo AI usage separates jobs from filterable activity on mobile', async ({ page: p }) => {
+test('Demo AI usage separates jobs from filterable activity on mobile', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const usage = p.getByRole('region', { name: 'AI usage' })
   await expect(usage).toContainText('Sample data')
@@ -996,10 +1009,10 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   const remove = usage.getByRole('button', { name: 'Delete failed job' })
   await expect(remove).toHaveCount(1)
   await expect(remove.locator('svg')).toBeVisible()
-  p.once('dialog', dialog => dialog.dismiss())
+  p.once('dialog', (dialog: Dialog) => dialog.dismiss())
   await remove.click()
   await expect(delivery).toBeVisible()
-  p.once('dialog', dialog => dialog.accept())
+  p.once('dialog', (dialog: Dialog) => dialog.accept())
   await remove.click()
   await expect(delivery).toHaveCount(0)
   await expect(usage.getByText('Running')).toBeVisible()
@@ -1027,9 +1040,7 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   }
 })
 
-test('Library sorts by last edit and shows the original date alongside the update', async ({
-  page: p,
-}) => {
+test('Library sorts by last edit and shows the original date alongside the update', async ({ page: p }: PageFixture) => {
   await p.setViewportSize({ width: 1280, height: 800 })
   await p.goto('/library')
   const rows = p.locator('.list > div > a')
@@ -1053,10 +1064,10 @@ test('Library sorts by last edit and shows the original date alongside the updat
   await expect(rows.last().locator('strong')).toHaveText(title)
   await p.setViewportSize({ width: 320, height: 800 })
   await expect(dates.last()).toBeVisible()
-  expect(await p.locator('.metadata').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await p.locator('.metadata').evaluate((el: HTMLElement | SVGElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
 
-test('Wiki index links active articles across collections and follows edits', async ({ page: p }) => {
+test('Wiki index links active articles across collections and follows edits', async ({ page: p }: PageFixture) => {
   for (const [title, folder] of [
     ['Zebra', 'Wiki'],
     ['Alpha', 'Wiki'],
@@ -1084,7 +1095,7 @@ test('Wiki index links active articles across collections and follows edits', as
   await expect(links.last()).toHaveText('交易规则')
 })
 
-test('Wiki source links survive a rename and same-day edits display both times', async ({ page: p }) => {
+test('Wiki source links survive a rename and same-day edits display both times', async ({ page: p }: PageFixture) => {
   await p.goto('/library/new')
   const save = p.getByRole('button', { name: 'Save', exact: true })
   await p.getByLabel('Title', { exact: true }).fill('Original source')

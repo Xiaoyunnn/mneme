@@ -1,10 +1,11 @@
+import type { Note } from '../shared/core'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { z } from 'zod'
 import { seed } from '../shared/seed'
 import { consolidate, generate, organize } from '../server/ai'
-import type { Store, Work } from '../server/db'
+import type { Feature, Store, Work } from '../server/db'
 import { bound, meter, routes, vector, type Run } from '../server/meter'
 
 function setup() {
@@ -54,7 +55,7 @@ test('meter includes the correct Markdown in trusted chat instructions and leave
     },
   } as unknown as Store
   const requests: object[] = []
-  const run = meter(store, s, 1, async (body, embedding) => {
+  const run = meter(store, s, 1, async (body: object, embedding: boolean) => {
     requests.push(body)
     return { value: embedding ? Array(1536).fill(0) : '"ok"', i: 10, u: 1, c: 0, r: 0 }
   })
@@ -105,9 +106,9 @@ test('ingestion filters private candidates and labels, and a recommendation cann
   const next = await organize(
     s,
     source,
-    [other, hidden].map((n) => ({ id: n.id, text: n.body })),
+    [other, hidden].map((n: Note) => ({ id: n.id, text: n.body })),
     work,
-    async (_feature, data, schema) => {
+    async <T>(_feature: Feature, data: unknown, schema: z.ZodType<T>) => {
       assert.doesNotMatch(JSON.stringify(data), /Private passage|Hidden collection|secret-tag/)
       assert.deepEqual((data as { candidates: unknown }).candidates, [
         { id: other.id, text: other.body },
@@ -128,19 +129,19 @@ test('ingestion filters private candidates and labels, and a recommendation cann
     },
   )
   assert.equal(next.notes[0].policy, 'Never')
-  assert(!work.some((job) => (job.payload as { f: string }).f === 'cards'))
+  assert(!work.some((job: Work) => (job.payload as { f: string }).f === 'cards'))
 })
 
 test('review instructions retain cross-note parameters and consolidation requires evidence from both notes', async () => {
   const s = setup()
   const notes = [s.notes[0], s.notes[7]]
-  const run: Run = async (feature, data, schema) => {
+  const run: Run = async <T>(feature: Feature, data: unknown, schema: z.ZodType<T>) => {
     if (feature === 'cards') {
       assert.deepEqual(data, {
         type: 'Transfer',
         requiresAll: true,
         language: s.prefs.language || 'source',
-        notes: notes.map((n) => n.body),
+        notes: notes.map((n: Note) => n.body),
       })
       return schema.parse({
         question: 'How could you test for a difference in session boundaries?',
@@ -170,7 +171,7 @@ test('Wiki edits only add new paragraphs beside a unique quotation and keep unsa
   source.body = 'A fact. 新证据 12 次。'
   const compare =
     (addition: string): Run =>
-    async (_feature, _data, schema) =>
+    async <T>(_feature: Feature, _data: unknown, schema: z.ZodType<T>) =>
       schema.parse({
         relationship: 'complementary',
         certain: true,

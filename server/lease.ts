@@ -33,7 +33,7 @@ export async function withLease(
     }
   }, 30_000)
   try {
-    const outcome = await work(async (step, payload) => {
+    const outcome = await work(async (step: string, payload: unknown) => {
       if (lost || !(await update({ step, payload }))) {
         lost = true
         throw Error('Lease expired')

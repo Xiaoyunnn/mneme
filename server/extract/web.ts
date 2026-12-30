@@ -1,6 +1,7 @@
+import type { LookupOptions } from 'node:dns'
 import { Resolver } from 'node:dns/promises'
-import { isIP } from 'node:net'
-import { get as http } from 'node:http'
+import { type LookupFunction, isIP } from 'node:net'
+import { type IncomingMessage, get as http } from 'node:http'
 import { get as https } from 'node:https'
 import ipaddr from 'ipaddr.js'
 import { parseHTML } from 'linkedom'
@@ -12,8 +13,8 @@ type Page = { redirect: string } | { html: string }
 type Get = (url: URL, address: string, signal: AbortSignal) => Promise<Page>
 
 // Never let the HTTP client resolve the host a second time, including on redirects.
-const get: Get = (url, address, signal) =>
-  new Promise((resolve, reject) => {
+const get: Get = (url: URL, address: string, signal: AbortSignal) =>
+  new Promise((resolve: (page: Page) => void, reject: (reason?: unknown) => void) => {
     const request = url.protocol === 'https:' ? https : http
     request(
       url,
@@ -21,14 +22,15 @@ const get: Get = (url, address, signal) =>
         signal,
         agent: false,
         family: 4,
-        lookup: (_host, _options, done) => done(null, address, 4),
+        lookup: (_host: string, _options: LookupOptions, done: Parameters<LookupFunction>[2]) =>
+          done(null, address, 4),
         headers: {
           Accept: 'text/html',
           'Accept-Encoding': 'identity',
           'User-Agent': 'Mneme article reader',
         },
       },
-      (res) => {
+      (res: IncomingMessage) => {
         const status = res.statusCode || 0
         const type = res.headers['content-type'] || ''
         const location = res.headers.location
@@ -70,8 +72,8 @@ const get: Get = (url, address, signal) =>
 export async function article(
   link: string,
   transport: Get = get,
-  resolve = (host: string) => resolver.resolve4(host),
-  guard = async () => {},
+  resolve: (host: string) => Promise<string[]> = (host: string) => resolver.resolve4(host),
+  guard: () => Promise<void> = async () => {},
 ) {
   let url = new URL(link)
   const signal = AbortSignal.timeout(10000)
@@ -92,7 +94,7 @@ export async function article(
     const addresses = await resolve(host)
     if (
       !addresses.length ||
-      !addresses.every((a) => isIP(a) === 4 && ipaddr.parse(a).range() === 'unicast')
+      !addresses.every((a: string) => isIP(a) === 4 && ipaddr.parse(a).range() === 'unicast')
     )
       throw Error('Unsafe article address')
     await guard()
@@ -113,18 +115,20 @@ function readArticle(html: string, url: URL) {
   const { document } = parseHTML(html)
   document
     .querySelectorAll('base, iframe, form, nav, footer, aside, [hidden]')
-    .forEach((el) => el.remove())
+    .forEach((el: Element) => el.remove())
   const date = document.querySelector('meta[property="article:published_time"]')?.getAttribute('content')
   const author = document.querySelector('meta[name="author"]')?.getAttribute('content')
   Object.defineProperty(document, 'baseURI', { value: url.href })
   Object.defineProperty(document, 'documentURI', { value: url.href })
   const data = new Readability(document, {
     maxElemsToParse: 20000,
-    serializer: (node) => {
+    serializer: (node: Node) => {
       const root = node as Element
-      root.querySelectorAll('br').forEach((el) => el.replaceWith('\n'))
-      root.querySelectorAll('td,th').forEach((el) => el.append('\t'))
-      root.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,pre,tr,div').forEach((el) => el.append('\n\n'))
+      root.querySelectorAll('br').forEach((el: Element) => el.replaceWith('\n'))
+      root.querySelectorAll('td,th').forEach((el: Element) => el.append('\t'))
+      root
+        .querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,pre,tr,div')
+        .forEach((el: Element) => el.append('\n\n'))
       return root.textContent || ''
     },
   }).parse()

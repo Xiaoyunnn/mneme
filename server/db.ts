@@ -1,6 +1,18 @@
 import { createClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
-import { allowed, classificationCandidates, empty, searchText, type State, type Note, type Op, apply, uid } from '../shared/core'
+import {
+  type Card,
+  type CardSource,
+  allowed,
+  classificationCandidates,
+  empty,
+  searchText,
+  type State,
+  type Note,
+  type Op,
+  apply,
+  uid,
+} from '../shared/core'
 export const env = process.env
 export const zone = env.APP_TIMEZONE || 'Asia/Singapore'
 export const hash = (s: string | Buffer) => createHash('sha256').update(s).digest('hex')
@@ -11,7 +23,12 @@ export const local = () =>
   !env.CONTEXT?.includes('preview') &&
   !production()
 export function projectNotes(s: State) {
-  return s.notes.map((n) => ({ id: n.id, v: n.v, content: searchText(n), permitted: allowed(s, n) }))
+  return s.notes.map((n: Note) => ({
+    id: n.id,
+    v: n.v,
+    content: searchText(n),
+    permitted: allowed(s, n),
+  }))
 }
 export function connection() {
   const o = env.MNEME_OWNER_ID
@@ -52,16 +69,33 @@ export function connection() {
 }
 export type Store = ReturnType<typeof connection>
 export type Work = { key: string; kind: string; payload: unknown }
-export const tasks = ['organize', 'classify', 'wiki', 'cards', 'index', 'ask', 'feedback', 'vision', 'ocr'] as const
+export const tasks = [
+  'organize',
+  'classify',
+  'wiki',
+  'cards',
+  'index',
+  'ask',
+  'feedback',
+  'vision',
+  'ocr',
+] as const
 export type Feature = (typeof tasks)[number]
 export const enabled = (s: State, f: Feature) =>
   env.AI_ENABLED === 'true' && !!env.OPENAI_API_KEY && s.prefs.ai && !!s.prefs[f]
-export function job(s: State, f: Feature, notes: Note[], advanced = false, custom = ''): Work {
-  if (!enabled(s, f) || !notes.length || notes.some((n) => !allowed(s, n))) throw Error('AI disabled')
+export function job(
+  s: State,
+  f: Feature,
+  notes: Note[],
+  advanced: boolean = false,
+  custom: string = '',
+): Work {
+  if (!enabled(s, f) || !notes.length || notes.some((n: Note) => !allowed(s, n)))
+    throw Error('AI disabled')
   const payload = {
     f,
-    ids: notes.map((n) => n.id),
-    versions: notes.map((n) => n.v),
+    ids: notes.map((n: Note) => n.id),
+    versions: notes.map((n: Note) => n.v),
     epoch: s.epoch,
     advanced,
   }
@@ -75,12 +109,14 @@ export function automatic(s: State, n: Note, work: Work[], fresh: boolean) {
     if (
       enabled(s, 'cards') &&
       n.policy === 'Generate' &&
-      !s.cards.some((c) => !c.stale && c.generated && c.sources.some((x) => x.id === n.id))
+      !s.cards.some(
+        (c: Card) => !c.stale && c.generated && c.sources.some((x: CardSource) => x.id === n.id),
+      )
     )
       work.push(job(s, 'cards', [n]))
   }
 }
-export const change = (s: State, action: Op, key = uid(), author = 'You') =>
+export const change = (s: State, action: Op, key: string = uid(), author: string = 'You') =>
   apply(s, { action, key }, Date.now(), author, zone)
 export async function enqueue(store: Store, work: Work) {
   const { error } = await store.db
@@ -98,8 +134,8 @@ export async function queueClassification(
 ) {
   if (!enabled(s, 'classify')) throw Error('AI disabled')
   const rows = classificationCandidates(s, includeOtherTypes)
-    .filter((n) => versions[n.id] === n.v)
-    .map((n) => ({ owner: store.o, ...job(s, 'classify', [n]) }))
+    .filter((n: Note) => versions[n.id] === n.v)
+    .map((n: Note) => ({ owner: store.o, ...job(s, 'classify', [n]) }))
   if (!rows.length) return 0
   const { error, count } = await store.db
     .from('jobs')

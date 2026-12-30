@@ -1,6 +1,7 @@
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
 import {
+  type Extract,
   allowed,
   inCollection,
   uid,
@@ -35,14 +36,14 @@ export const chunks = (n: Note) =>
   [n.title, ...n.aliases, ...n.tags, n.body]
     .join('\n')
     .split(/\n\n+/)
-    .flatMap((s) => s.match(/[\s\S]{1,1400}/gu) || [])
-type Hit = { id: string; text: string }
+    .flatMap((s: string) => s.match(/[\s\S]{1,1400}/gu) || [])
+export type Hit = { id: string; text: string }
 export const topK = Math.max(1, Math.min(5, Number(env.AI_SEARCH_TOP_K || 5)))
 export function passages(hits: Hit[]) {
   let left = Math.min(6000, Number(env.AI_MAX_CONTEXT_TOKENS || 6000))
   const out: Hit[] = []
   for (const h of hits) {
-    if (out.some((x) => normalize(x.text).includes(normalize(h.text))) || !h.text.trim()) continue
+    if (out.some((x: Hit) => normalize(x.text).includes(normalize(h.text))) || !h.text.trim()) continue
     const text = Buffer.from(h.text).subarray(0, left).toString().replace(/�$/, '')
     left -= Buffer.byteLength(text)
     if (text) out.push({ id: h.id, text })
@@ -56,7 +57,7 @@ export async function search(
   run: Run,
   q: string,
   restricted: boolean,
-  semantic = true,
+  semantic: boolean = true,
 ) {
   let vec: number[] | null = null
   if (semantic && enabled(s, 'index'))
@@ -71,11 +72,11 @@ export async function search(
     which: routes.embed,
     permitted_only: restricted,
   })
-  return rows.flatMap((row) => {
+  return rows.flatMap((row: { id: string; part: number; score: number }) => {
     const n = note(s, row.id)
     if (!n || !active(n) || (restricted && !allowed(s, n))) return []
     const parts = chunks(n),
-      literal = parts.find((x) => normalize(x).includes(normalize(q)))
+      literal = parts.find((x: string) => normalize(x).includes(normalize(q)))
     return [{ id: n.id, text: literal || parts[row.part] || parts[0] || '', score: row.score }]
   })
 }
@@ -87,10 +88,10 @@ export const answerSchema = z.object({
 export async function ask(
   store: Store,
   q: string,
-  advanced = false,
+  advanced: boolean = false,
   id?: string,
-  telegram = false,
-  allowAI = true,
+  telegram: boolean = false,
+  allowAI: boolean = true,
   adapter?: Run,
 ) {
   const { s, rev } = await store.read(),
@@ -110,7 +111,7 @@ export async function ask(
       answer =
         out.supported &&
         out.citations.length &&
-        out.citations.every((i) => Number.isInteger(i) && i > 0 && i <= hits.length)
+        out.citations.every((i: number) => Number.isInteger(i) && i > 0 && i <= hits.length)
           ? out.answer
           : 'Insufficient evidence. Save an open question?'
     } catch {
@@ -131,7 +132,7 @@ export async function evaluate(s: State, c: Card, text: string, run: Run) {
     },
     answerSchema,
   )
-  return out.supported && out.citations.length && out.citations.every((i) => c.sources[i - 1])
+  return out.supported && out.citations.length && out.citations.every((i: number) => c.sources[i - 1])
     ? out.answer
     : 'Insufficient evidence.'
 }
@@ -160,17 +161,17 @@ function similar(a: string, b: string) {
     new Set(
       normalize(x)
         .match(/(?=(..))/gu)
-        ?.map((_, i) => normalize(x).slice(i, i + 2)),
+        ?.map((_: string, i: number) => normalize(x).slice(i, i + 2)),
     )
   const x = pairs(a),
     y = pairs(b)
   return (
     normalize(a) === normalize(b) ||
-    (2 * [...x].filter((k) => y.has(k)).length) / (x.size + y.size) > 0.82
+    (2 * [...x].filter((k: string) => y.has(k)).length) / (x.size + y.size) > 0.82
   )
 }
 export async function generate(s: State, notes: Note[], advanced: boolean, run: Run) {
-  if (!enabled(s, 'cards') || notes.some((n) => !allowed(s, n) || n.policy === 'Never'))
+  if (!enabled(s, 'cards') || notes.some((n: Note) => !allowed(s, n) || n.policy === 'Never'))
     throw Error('Restricted')
   const cross = notes.length > 1
   const type = advanced
@@ -182,7 +183,7 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
       type,
       requiresAll: cross,
       language: s.prefs.language || 'source',
-      notes: notes.map((x) => x.body),
+      notes: notes.map((x: Note) => x.body),
     },
     question,
     route('cards', type, cross, advanced),
@@ -191,12 +192,12 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
     !out.supported ||
     !out.answer.trim() ||
     [...out.answer.matchAll(/\d+(?:[.,]\d+)*/g)].some(
-      (x) => !out.quotes.some((q) => q.includes(x[0])),
+      (x: RegExpExecArray) => !out.quotes.some((q: string) => q.includes(x[0])),
     ) ||
     (cross && !out.requiresAll) ||
     notes.length !== out.quotes.length ||
-    notes.some((n, i) => !out.quotes[i]?.trim() || !n.body.includes(out.quotes[i])) ||
-    s.cards.some((c) => similar(c.question, out.question))
+    notes.some((n: Note, i: number) => !out.quotes[i]?.trim() || !n.body.includes(out.quotes[i])) ||
+    s.cards.some((c: Card) => similar(c.question, out.question))
   )
     throw Error('Unsupported or duplicate question')
   return change(
@@ -209,7 +210,7 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
         type,
         question: out.question,
         answer: out.answer,
-        sources: notes.map((n, i) => ({ id: n.id, v: n.v, quote: out.quotes[i] })),
+        sources: notes.map((n: Note, i: number) => ({ id: n.id, v: n.v, quote: out.quotes[i] })),
       },
     },
     uid(),
@@ -219,9 +220,9 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
 export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
   if (!allowed(s, n) || !enabled(s, 'organize')) throw Error('Restricted')
   const maintain = wikiEnabled(s, n)
-  const found = hits.filter((h) => h.id !== n.id && allowed(s, note(s, h.id)))
+  const found = hits.filter((h: Hit) => h.id !== n.id && allowed(s, note(s, h.id)))
   const ranked = maintain ? wikiHits(s, n, found) : found
-  const candidates = passages(ranked).map((h) => {
+  const candidates = passages(ranked).map((h: Hit) => {
     const target = note(s, h.id)!
     return maintain && isWiki(target) ? { ...h, wikiTitle: target.title } : h
   })
@@ -232,19 +233,21 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
       body: n.body,
       candidates,
       labels: s.notes
-        .filter((x) => allowed(s, x))
+        .filter((x: Note) => allowed(s, x))
         .slice(0, 30)
-        .map((x) => [x.folder, x.tags]),
+        .map((x: Note) => [x.folder, x.tags]),
     },
     organized,
   )
   if (
     !out.markdown.trim() ||
     !out.title.trim() ||
-    [...n.body.matchAll(/\d+(?:[.,]\d+)*|```[\s\S]*?```/g)].some((m) => !out.markdown.includes(m[0]))
+    [...n.body.matchAll(/\d+(?:[.,]\d+)*|```[\s\S]*?```/g)].some(
+      (m: RegExpExecArray) => !out.markdown.includes(m[0]),
+    )
   )
     throw Error('Source preservation failed')
-  const body = [out.summary, out.markdown, ...out.questions.map((q) => '> ' + q)]
+  const body = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
     .filter(Boolean)
     .join('\n\n')
   const next = change(
@@ -385,11 +388,11 @@ export async function processAI(
   checkpoint?: Checkpoint,
 ): Promise<AIJob | undefined> {
   const { s, rev } = await store.read()
-  const notes = p.ids.map((id) => note(s, id)!)
+  const notes = p.ids.map((id: string) => note(s, id)!)
   if (
     s.epoch !== p.epoch ||
     !enabled(s, p.f) ||
-    notes.some((n, i) => !allowed(s, n) || n.v !== p.versions[i])
+    notes.some((n: Note, i: number) => !allowed(s, n) || n.v !== p.versions[i])
   )
     return
   const run = meter(store, s, rev, provider),
@@ -418,7 +421,7 @@ export async function processAI(
     return
   }
   if (p.f === 'index') {
-    const vec = await indexNote(store, n, run, p.cursor, async (cursor, total) => {
+    const vec = await indexNote(store, n, run, p.cursor, async (cursor: IndexCursor, total: number) => {
       await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', { ...p, cursor })
     })
     if (typeof vec !== 'string') return { ...p, cursor: vec }
@@ -436,7 +439,9 @@ export async function processAI(
         m.id === n.id ||
         h.score < 0.72 ||
         s.dismissed.includes([m.id, n.id].sort().join()) ||
-        s.suggestions.some((x) => [x.a, x.b].includes(m.id) && [x.a, x.b].includes(n.id))
+        s.suggestions.some(
+          (x: State['suggestions'][number]) => [x.a, x.b].includes(m.id) && [x.a, x.b].includes(n.id),
+        )
       )
         continue
       s.suggestions.push({
@@ -454,12 +459,12 @@ export async function processAI(
     return
   }
   if (p.f === 'cards' && notes.length === 1 && !p.advanced && n.policy === 'Generate') {
-    const other = related(s, n).find((x) => allowed(s, x) && x.policy === 'Generate')
+    const other = related(s, n).find((x: Note) => allowed(s, x) && x.policy === 'Generate')
     if (other) notes.push(other)
   }
   let evidence = n
   if (p.f === 'organize' && n.author === 'Source extraction') {
-    const source = s.extracts?.find((x) => x.capture === n.id)
+    const source = s.extracts?.find((x: Extract) => x.capture === n.id)
     if (source && source.file.size > 6000) {
       const blob = await files(store, source.file.id)
       if (blob.size !== source.file.size || blob.size > 350000) throw Error('Invalid extracted source')

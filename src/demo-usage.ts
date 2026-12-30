@@ -38,8 +38,8 @@ export function sampleUsage(): Usage {
       route: number,
       input: number,
       output: number,
-      cached = 0,
-      attempt = 0,
+      cached: number = 0,
+      attempt: number = 0,
     ) {
       const p = prices[route]
       const spent = (input - cached) * p.input + cached * p.cached + output * p.output

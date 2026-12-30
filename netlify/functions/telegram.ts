@@ -1,5 +1,6 @@
+import type { State } from '../../shared/core'
 import { wake } from '../../server/wake'
-import { connection, production, env } from '../../server/db'
+import { type Work, connection, production, env } from '../../server/db'
 import { receive, valid } from '../../server/telegram'
 export default async function handler(req: Request) {
   if (
@@ -25,7 +26,7 @@ export default async function handler(req: Request) {
       .eq('owner', store.o)
       .eq('key', key)
       .maybeSingle()
-    if (!data) await store.mutate((s, work) => receive(s, u, work, bot))
+    if (!data) await store.mutate((s: State, work: Work[]) => receive(s, u, work, bot))
     if (!data) await wake()
     return new Response('ok')
   } catch {

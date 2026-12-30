@@ -22,9 +22,9 @@ export function CollectionField({
   const text = query?.trim() ?? ''
   const filter = normalize(text)
   const matches = open
-    ? collections({ includeInbox: true }).filter((name) => normalize(name).includes(filter))
+    ? collections({ includeInbox: true }).filter((name: string) => normalize(name).includes(filter))
     : []
-  const exact = matches.find((name) => normalize(name) === filter)
+  const exact = matches.find((name: string) => normalize(name) === filter)
   const options = text && !exact ? [...matches, text] : matches
   const selection = exact || value.trim() || 'Inbox'
 
@@ -95,7 +95,7 @@ export function CollectionField({
           onClick={() => {
             if (!open) show()
           }}
-          onChange={(e) => {
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
             setQuery(e.target.value)
             setActive(-1)
             onChange(e.target.value)
@@ -103,7 +103,7 @@ export function CollectionField({
           onBlur={() => {
             if (open) choose(selection)
           }}
-          onKeyDown={(e) => {
+          onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
             if (e.nativeEvent.isComposing) return
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault()
@@ -124,7 +124,7 @@ export function CollectionField({
           tabIndex={-1}
           aria-label="Show collections"
           aria-expanded={open}
-          onMouseDown={(e) => e.preventDefault()}
+          onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
           onClick={() => {
             if (open) choose(selection)
             else if (document.activeElement === input.current) show()
@@ -140,9 +140,9 @@ export function CollectionField({
             role="listbox"
             tabIndex={-1}
             aria-label="Collections"
-            onMouseDown={(e) => e.preventDefault()}
+            onMouseDown={(e: React.MouseEvent<HTMLUListElement>) => e.preventDefault()}
           >
-            {options.map((name, i) => (
+            {options.map((name: string, i: number) => (
               <li
                 key={name}
                 id={id + '-' + i}
@@ -171,13 +171,7 @@ export function CollectionField({
   )
 }
 
-export function CollectionButton({
-  folder,
-  browse = false,
-}: {
-  folder?: string
-  browse?: boolean
-}) {
+export function CollectionButton({ folder, browse = false }: { folder?: string; browse?: boolean }) {
   const [open, setOpen] = useState(false)
   const label = browse ? 'Manage collections' : folder ? 'Manage ' + folder : 'Add collection'
   return (
@@ -186,10 +180,7 @@ export function CollectionButton({
         {browse ? <FolderCog /> : folder ? <Ellipsis /> : <Plus />}
       </button>
       {open && (
-        <CollectionDialog
-          initial={browse ? undefined : (folder ?? null)}
-          close={() => setOpen(false)}
-        />
+        <CollectionDialog initial={browse ? undefined : (folder ?? null)} close={() => setOpen(false)} />
       )}
     </>
   )
@@ -212,8 +203,8 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
           <Plus /> New collection
         </button>
         {collections()
-          .filter((f) => f !== 'Inbox')
-          .map((f) => (
+          .filter((f: string) => f !== 'Inbox')
+          .map((f: string) => (
             <button key={f} onClick={() => choose(f)}>
               <Marker folder={f} />
             </button>
@@ -225,21 +216,24 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
   const problem = collectionProblem(s, from, to)
   const deletion = deleting && from ? collectionDeletion(s, from) : null
   const count = deletion ? Object.keys(deletion.versions).length : 0
-  const nested = from && collections().some((f) => f !== from && inCollection(f, from))
+  const nested = from && collections().some((f: string) => f !== from && inCollection(f, from))
   const title = deleting ? 'Delete collection?' : from ? 'Edit collection' : 'New collection'
   return (
     <Modal open title={title} onClose={close}>
       <form
         className="collection-form"
-        onSubmit={(e) => {
+        onSubmit={(e: React.SubmitEvent<HTMLFormElement>) => {
           e.preventDefault()
           if (problem || to === from) return
           send(deletion ?? { op: 'collection', from, to }, () => {
             const params = new URLSearchParams(loc.search)
             const current = params.get('folder')
             const selected = matchPath('/library/:id', loc.pathname)?.params.id
-            if (deletion && ((current && inCollection(current, deletion.from)) ||
-              (selected && selected in deletion.versions))) {
+            if (
+              deletion &&
+              ((current && inCollection(current, deletion.from)) ||
+                (selected && selected in deletion.versions))
+            ) {
               go('/library', { replace: true })
             } else if (from && to && current && inCollection(current, from)) {
               params.set('folder', to + current.slice(from.length))
@@ -251,7 +245,8 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
       >
         {deleting ? (
           <p>
-            Permanently delete <strong>{from}</strong>{nested && ' and its subcollections'}?{' '}
+            Permanently delete <strong>{from}</strong>
+            {nested && ' and its subcollections'}?{' '}
             {count > 0 && (
               <>
                 This will delete {count} {count === 1 ? 'note' : 'notes'}, including their version
@@ -268,8 +263,8 @@ function CollectionDialog({ initial, close }: { initial?: string | null; close: 
               maxLength={300}
               placeholder="Name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
-              onFocus={(e) => e.target.select()}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value)}
+              onFocus={(e: React.FocusEvent<HTMLInputElement>) => e.target.select()}
             />
           </label>
         )}

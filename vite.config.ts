@@ -1,9 +1,10 @@
+import type { NormalizedOutputOptions, OutputBundle } from 'rollup'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { defineConfig } from 'vite'
+import { type ConfigEnv, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
-export default defineConfig(({ command, mode }) => ({
+export default defineConfig(({ command, mode }: ConfigEnv) => ({
   envDir: false,
   build: {
     rollupOptions: {
@@ -22,8 +23,8 @@ export default defineConfig(({ command, mode }) => ({
     {
       name: 'offline',
       apply: 'build',
-      generateBundle(_, bundle) {
-        const assets = JSON.stringify(Object.keys(bundle).filter((k) => k.startsWith('assets/')))
+      generateBundle(_: NormalizedOutputOptions, bundle: OutputBundle) {
+        const assets = JSON.stringify(Object.keys(bundle).filter((k: string) => k.startsWith('assets/')))
         const hash = createHash('sha256').update(assets).digest('hex').slice(0, 12)
         this.emitFile({
           type: 'asset',
