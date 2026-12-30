@@ -1096,15 +1096,14 @@ test('Wiki jobs avoid stale writes, blocked collections and duplicate topics', a
   assert.equal(existing.state.notes[0].v, 1)
 })
 
-test('index workers overlap two notes, share repeated passages and serialize other jobs', async () => {
+test('workers index five notes at once and reuse the shared passage across all five', async () => {
   let s = capture('First\n\n共同段落')
-  for (const text of ['第二\n\n共同段落', 'Third', '第四']) {
-    s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text) })
+  for (const text of ['第二', 'Third', '第四', 'Fifth', '第六', 'Seventh']) {
+    s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text + '\n\n共同段落') })
   }
   const { store, embed, f, writes } = indexFixture(s)
   const queue = [...s.notes].reverse().map((n) => job(s, 'index', [n]))
-  const third = queue[2].key
-  queue.splice(3, 0, { key: 'cleanup', kind: 'cleanup', payload: [] })
+  queue.splice(6, 0, { key: 'cleanup', kind: 'cleanup', payload: [] })
   const done: string[] = []
   let active = 0
   let peak = 0
@@ -1114,7 +1113,7 @@ test('index workers overlap two notes, share repeated passages and serialize oth
       if (fn === 'claim')
         return queue.splice(0, 1).map((entry: Work) => ({ ...entry, tries: 1, claim_id: uid() }))
       if (fn === 'update_job') {
-        if (args.job_key === 'cleanup') assert(done.includes(third))
+        if (args.job_key === 'cleanup') assert.equal(done.length, 6)
         if (args.patch.status) {
           assert.equal(args.patch.status, 'done')
           done.push(args.job_key)
@@ -1125,20 +1124,66 @@ test('index workers overlap two notes, share repeated passages and serialize oth
       return store.rpc(fn, args)
     },
   } as unknown as Store
-  await drain(worker, 4, async (body: object, embedding: boolean) => {
+  const provider: Provider = async (body: object, embedding: boolean) => {
     peak = Math.max(peak, ++active)
     await new Promise((resolve) => setImmediate(resolve))
     active--
     return embed(body, embedding)
-  })
-  assert.equal(peak, 2)
+  }
+  await drain(worker, undefined, provider)
+  assert.equal(peak, 5)
   assert.equal(active, 0)
-  assert.equal(done.length, 4)
+  assert.equal(done.length, 5)
+  assert.equal(queue.length, 3)
+  assert.equal(f.reservations.length, 6)
+  assert.equal(f.settled, 6)
+  assert.equal(writes.length, 10)
+
+  // A non-index job waits for the preceding note before doing any work.
+  await drain(worker, 2, provider)
   assert.equal(done.at(-1), 'cleanup')
   assert.equal(queue.length, 1)
-  assert.equal(f.reservations.length, 4)
-  assert.equal(f.settled, 4)
-  assert.equal(writes.length, 5)
+})
+
+test('a larger claim limit still caps active indexing at five and drains on claim failure', async () => {
+  let s = capture('One')
+  for (const text of ['二', 'Three', '四', 'Five', '六']) {
+    s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text) })
+  }
+  const { store, embed, f } = indexFixture(s)
+  const queue = s.notes.map((n) => job(s, 'index', [n]))
+  let done = 0
+  const worker = {
+    ...store,
+    rpc: async (fn: string, args: { patch: { status?: string } }) => {
+      if (fn === 'claim') {
+        const next = queue.shift()
+        if (!next) throw Error('Claim unavailable')
+        return [{ ...next, tries: 1, claim_id: uid() }]
+      }
+      if (fn === 'update_job') {
+        if (args.patch.status === 'done') done++
+        return true
+      }
+      if (fn === 'find_notes') return []
+      return store.rpc(fn, args)
+    },
+  } as unknown as Store
+  let active = 0
+  let peak = 0
+  await assert.rejects(
+    drain(worker, 7, async (body: object, embedding: boolean) => {
+      peak = Math.max(peak, ++active)
+      await new Promise((resolve) => setImmediate(resolve))
+      active--
+      return embed(body, embedding)
+    }),
+    /Claim unavailable/,
+  )
+  assert.equal(peak, 5)
+  assert.equal(active, 0)
+  assert.equal(done, 6)
+  assert.equal(f.settled, 6)
 })
 
 test('indexing drops a speculative response if the revision changed during lookup', async () => {

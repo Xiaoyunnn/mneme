@@ -350,16 +350,16 @@ export async function indexNote(
   }
   for (let part = start; part < end; part++) {
     const digest = hash(parts[part])
-    // Two notes can share a passage. Wait for the other save before looking
-    // in chunks. A failed sibling must not decide this note's permissions.
+    // Queue each waiter before yielding. Even if the first save fails, only
+    // one note at a time can miss the cache and request this passage.
     const previous = pending.get(digest)
-    if (previous) await previous.catch(() => {})
-    const saving = savePart(part, digest)
+    const save = () => savePart(part, digest)
+    const saving = previous ? previous.then(save, save) : save()
     pending.set(digest, saving)
     try {
       await saving
     } finally {
-      pending.delete(digest)
+      if (pending.get(digest) === saving) pending.delete(digest)
     }
     await saved?.({ model, next: part + 1 }, parts.length)
   }

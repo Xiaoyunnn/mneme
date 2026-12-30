@@ -16,21 +16,27 @@ type ClaimedJob = { key: string; claim_id: string; tries: number } & (
   | { kind: 'extract'; payload: Extraction }
 )
 
-export async function drain(store: Store, limit: number = 4, provider?: Provider) {
+const indexConcurrency = 5
+
+export async function drain(store: Store, limit: number = indexConcurrency, provider?: Provider) {
   const end = Date.now() + 30000
   const pending = new Map<string, Promise<void>>()
-  async function run(item: ClaimedJob, after?: Promise<void>) {
+  const batch = new Map<string, Promise<void>>()
+  let failure: { error: unknown } | undefined
+
+  async function finishBatch() {
+    await Promise.all(batch.values())
+    batch.clear()
+  }
+
+  async function run(item: ClaimedJob, waitForBatch = false) {
     const update = await withLease(store, item, async (checkpoint: Checkpoint) => {
       try {
-        if (after) {
-          // Keep the queued claim leased, then fence off expired workers
-          // before starting any side effects.
-          try {
-            await after
-          } catch {
-            // A failed lease write belongs to the preceding job.
-            return { status: 'ready' }
-          }
+        if (waitForBatch) {
+          // Keep this claim leased while earlier work finishes, then check
+          // ownership again before starting any side effects.
+          await finishBatch()
+          if (failure) return { status: 'ready' }
           await checkpoint('Starting job')
         }
         if (item.kind === 'ai' || item.kind === 'extract') {
@@ -115,28 +121,36 @@ export async function drain(store: Store, limit: number = 4, provider?: Provider
       }
     }
   }
-  // Pair independent index jobs only. Other jobs can mutate the vault or
-  // depend on earlier work, so start them after the previous claim finishes.
-  for (let i = 0; i < limit && Date.now() < end; i++) {
-    const [item] = await store.rpc<ClaimedJob[]>('claim')
-    if (!item) return
-    const first = run(item)
-    if (item.kind !== 'ai' || item.payload.f !== 'index' || i + 1 >= limit || Date.now() >= end) {
-      await first
-      continue
+  // Only index distinct notes together. Other jobs and repeat claims for
+  // the same note must wait for the entire preceding group.
+  let claimed = 0
+  try {
+    while (claimed < limit && Date.now() < end && !failure) {
+      const [item] = await store.rpc<ClaimedJob[]>('claim')
+      if (!item) {
+        if (!batch.size) return
+        // Finishing a passage group can requeue the next part of a long note.
+        await finishBatch()
+        continue
+      }
+      claimed++
+      const id = item.kind === 'ai' && item.payload.f === 'index' && item.payload.ids[0]
+      if (!id || batch.has(id) || failure) {
+        await run(item, batch.size > 0)
+        continue
+      }
+      // Observe lease errors immediately, even while awaiting another claim.
+      const work = run(item).catch((error: unknown) => {
+        failure ??= { error }
+      })
+      batch.set(id, work)
+      if (batch.size === indexConcurrency) await finishBatch()
     }
-    const id = item.payload.ids[0]
-    const second = store.rpc<ClaimedJob[]>('claim').then(([next]: ClaimedJob[]) => {
-      if (!next) return
-      i++
-      const independent =
-        next.kind === 'ai' && next.payload.f === 'index' && next.payload.ids[0] !== id
-      return run(next, independent ? undefined : first)
-    })
-    // A failed claim or final lease write must not abandon its sibling.
-    const results = await Promise.allSettled([first, second])
-    for (const result of results) if (result.status === 'rejected') throw result.reason
+  } finally {
+    // A failed claim must not abandon work already in flight.
+    await finishBatch()
   }
+  if (failure) throw failure.error
   // Continue a long OCR/digest chain promptly. An empty queue exits above.
   await wake()
 }

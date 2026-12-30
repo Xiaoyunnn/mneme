@@ -2,7 +2,7 @@ import sharp from 'sharp'
 for (const name of ['Today', 'Library', 'Phone', 'Review']) {
   const mobile = ['Phone', 'Review'].includes(name)
   let reference = sharp(
-    'Mneme_Codex_Kit/design/references/Mneme_' +
+    'tests/references/Mneme_' +
       (mobile ? 'Mobile' : name === 'Today' ? 'Desktop' : name) +
       '.png',
   )
