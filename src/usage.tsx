@@ -235,6 +235,7 @@ const dollars = (n: number) => (n !== 0 && n < 1e7 ? money(n) : '$' + (n / 1e9).
 
 function Budget({ data: d }: { data: Usage }) {
   const { month, today, reset, tomorrow, projection } = useMemo(() => period(d.rows), [d.rows])
+  const unresolved = d.rows.filter(row => row.reservation && row.status === 'pending' && row.held > 0)
   return (
     <>
       <div className="usage-services">
@@ -305,6 +306,28 @@ function Budget({ data: d }: { data: Usage }) {
         Estimates in USD at configured rates. Reserved funds cover pending requests. Limits reset at
         midnight Singapore time.
       </p>
+      {unresolved.length > 0 && (
+        <details className="usage-card">
+          <summary>Unresolved reservations ({unresolved.length})</summary>
+          <p className="text-muted">
+            These requests passed the waiting period without a recorded outcome. Check provider usage
+            before reconciling them. Retrying or deleting a job leaves its reservation in place.
+          </p>
+          <ul>
+            {unresolved.map(row => (
+              <li key={row.reservation} className="usage-job">
+                <div className="usage-row">
+                  <strong>{label(row.feature)}</strong>
+                  <span>{money(row.held)} reserved</span>
+                </div>
+                <p>{d.prices.find(p => p.version === row.version)?.model ?? row.version} · Attempt {row.attempt + 1}</p>
+                <time dateTime={row.at}>{new Date(row.at).toISOString()}</time>
+                <p className="text-muted">Ledger key · <code>{row.reservation}</code></p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   )
 }

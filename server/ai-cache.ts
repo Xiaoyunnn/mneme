@@ -1,6 +1,8 @@
 import { env, hash, type Store } from './db'
 import { EmbeddingConflict, ReservationConflict } from './job-errors'
 
+export const reservationGraceMs = () => Math.max(90_000, Number(env.AI_TIMEOUT_MS || 12000) + 30_000)
+
 export async function cachedResponse(store: Store, key: string): Promise<unknown> {
   const { data, error } = await store.db
     .from('responses')
@@ -62,8 +64,7 @@ export async function recoverRequest(
     const age = Date.now() - Date.parse(at)
     if (!Number.isFinite(age)) throw Error('Database unavailable')
     // Allow at least one worker lease, including time to persist a settled result.
-    const grace = Math.max(90_000, Number(env.AI_TIMEOUT_MS || 12000) + 30_000)
-    if (!(age >= grace)) throw conflict(status === 'pending' ? 'pending' : 'saving')
+    if (!(age >= reservationGraceMs())) throw conflict(status === 'pending' ? 'pending' : 'saving')
   }
   if (!canRetry) {
     if (status === 'pending') throw conflict('stale')

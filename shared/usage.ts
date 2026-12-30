@@ -1,5 +1,6 @@
 import { day } from './core'
 export type Row = {
+  reservation?: string
   at: string
   feature: string
   version: string

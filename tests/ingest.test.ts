@@ -1250,6 +1250,46 @@ function competingOrganization(status: string, ageMs: number = 0) {
   }
 }
 
+test('A lost settlement retries only the ledger write and verifies a lost acknowledgement', async () => {
+  for (const mode of ['write', 'acknowledgement', 'mismatch']) {
+    const { s, task, organized } = wikiFixture()
+    const f = fixture(s)
+    const writes: object[] = []
+    let calls = 0
+    const store = {
+      ...f.store,
+      db: {
+        ...f.store.db,
+        from: (table: string) => {
+          if (table !== 'ledger') return f.store.db.from(table)
+          const record = {
+            status: 'settled', held: 0, input: mode === 'mismatch' ? 99 : 60,
+            cached: 0, output: 20, reasoning: 0,
+          }
+          const q = { select: () => q, eq: () => q, maybeSingle: () => ({ data: record }) }
+          return q
+        },
+      },
+      rpc: async (fn: string, args: object) => {
+        if (fn !== 'settle') return f.store.rpc(fn, args)
+        writes.push(args)
+        if (writes.length === 1) throw Error('Connection lost')
+        return mode === 'write'
+      },
+    } as unknown as Store
+    const result = processAI(store, task, async (body, embedding) => {
+      calls++
+      return provider(organized)(body, embedding)
+    })
+    if (mode === 'mismatch') await assert.rejects(result, /Settlement failed/)
+    else await result
+    assert.equal(writes.length, 2)
+    assert.deepEqual(writes[0], writes[1])
+    assert.equal(calls, 1)
+    assert.equal(f.state.notes[0].v, mode === 'mismatch' ? 1 : 2)
+  }
+})
+
 test('Organize reuses a late response only while the original revision is permitted', async () => {
   for (const revoke of [false, true]) {
     const job = competingOrganization('settled')

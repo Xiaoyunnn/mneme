@@ -228,14 +228,28 @@ For a separate opt-in **paid** smoke check, use an isolated local test project w
 ALLOW_PAID_SMOKE=yes node --env-file=.local/env --import tsx scripts/smoke.ts
 ```
 
-Compare Settings → AI usage to provider usage by the original timestamps, model versions and token categories. Dashboard reads spend without model calls. The application limit excludes taxes, other clients using the key and provider corrections. Warnings begin at 80%. Timeouts or crashes keep reservations held. Retries incur separate reservations. Never delete a ledger row to free capacity.
+### Reconcile an unresolved reservation
+
+In **Settings → AI usage**, refresh and expand **Unresolved reservations**. This lists pending holds past the worker grace period across all dates. The daily and monthly bars include only their own periods. A hold is a local budget estimate. Its age alone cannot tell you whether the provider billed the request.
+
+1. Use the ledger key to find one pending attempt in the private database. The key is internal to Mneme. Match the UTC timestamp, model and token categories with authoritative provider records. If several requests could match or only aggregate usage is available, leave the hold pending.
+2. Only after confirming the outcome, use the owner UUID and exact attempt key with `public.settle` below. The counts are total input, cached input, total output and reasoning tokens. Cached and reasoning counts are already included in their respective totals. Set the final flag to true for a failed attempt. Use four zeros only for a confirmed zero-charge failure.
+3. Refresh AI usage. A successful settlement clears that hold and records the estimated cost. A false result means no pending row matched. Recheck the ledger before taking further action. Never delete a ledger row to free capacity.
+
+Settlement does not restore a missing model response or reset the request retry limit. Retrying or deleting a job cannot clear a hold. Retries incur separate reservations. The application limit excludes taxes, other clients using the key and provider corrections. Warnings begin at 80%.
 
 For semantic indexing, a duplicate reservation triggers a lookup of the original attempt and both embedding caches. A recent pending or settled attempt without a saved result waits for the queue's next check. The waiting period is 90 seconds from reservation or `AI_TIMEOUT_MS` plus 30 seconds, whichever is longer. After that period, a worker can reserve the next attempt under `AI_MAX_RETRIES` (default 2, maximum 2). A confirmed failure can use that next attempt immediately. Job retries do not reset these attempt numbers. A second provider call can incur a second charge. Existing failed jobs require **Retry job** after deployment.
 
 ```sql
-select at,feature,version,key,attempt,status,input,cached,output,reasoning,
-       spent/1e9::numeric usd, held/1e9::numeric unresolved
-from public.ledger order by at desc limit 100;
+select l.at at time zone 'UTC' as utc_time, l.feature, p.model, l.version, l.key,
+       l.attempt + 1 as attempt, l.held/1e9::numeric as reserved_usd
+from public.ledger l join public.prices p on p.version = l.version
+where l.owner = 'OWNER_UUID'::uuid and l.key = 'ATTEMPT_KEY' and l.status = 'pending';
+```
+
+Example settlement for verified usage only
+
+```sql
 -- Only after an authoritative usage check, use real counts for the original attempt
 select public.settle('OWNER_UUID'::uuid,'ATTEMPT_KEY',4000,0,500,0,false);
 ```

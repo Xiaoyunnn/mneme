@@ -45,6 +45,29 @@ const maximum = {
 }
 export type Price = { input: number; output: number; cached: number; version: string; model: string }
 type Result = { value: unknown; i: number; c: number; u: number; r: number }
+type Settlement = Omit<Result, 'value'> & { k: string; failed: boolean }
+
+async function settle(store: Store, usage: Settlement) {
+  try {
+    if (await store.rpc('settle', usage)) return
+  } catch {
+    // The write or just its acknowledgement may have been lost. The RPC
+    // updates only a pending entry, so repeating this exact write is safe.
+    if (await store.rpc('settle', usage)) return
+    const { data, error } = await store.db
+      .from('ledger')
+      .select('status,held,input,cached,output,reasoning')
+      .eq('owner', store.o)
+      .eq('key', usage.k)
+      .maybeSingle()
+    if (
+      !error && data && data.status === (usage.failed ? 'failed' : 'settled') &&
+      data.held === 0 && data.input === usage.i && data.cached === usage.c &&
+      data.output === usage.u && data.reasoning === usage.r
+    ) return
+  }
+  throw Error('Settlement failed')
+}
 export type Provider = (request: object, embedding: boolean) => Promise<Result>
 export const openAI: Provider = async (body: object, embedding: boolean) => {
   const response = await fetch(
@@ -233,7 +256,7 @@ export function meter(
         await guard()
       } catch (error) {
         // No provider request has left the worker, so this hold is safe to release.
-        await store.rpc('settle', { k, i: 0, c: 0, u: 0, r: 0, failed: true })
+        await settle(store, { k, i: 0, c: 0, u: 0, r: 0, failed: true })
         throw error
       }
       let result: Result
@@ -246,8 +269,7 @@ export function meter(
       }
       const { i, c, u, r } = result
       const parsed = schema.safeParse(embedding ? result.value : safeJSON(result.value))
-      if (!(await store.rpc('settle', { k, i, c, u, r, failed: !parsed.success })))
-        throw Error('Settlement failed')
+      await settle(store, { k, i, c, u, r, failed: !parsed.success })
       const current = await guard()
       if (!parsed.success) throw Error('Invalid response')
       await store.db

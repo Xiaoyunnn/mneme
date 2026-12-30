@@ -14,6 +14,7 @@ import {
 } from '../../shared/core'
 import { ask, evaluate, search } from '../../server/ai'
 import { meter, limits, routes } from '../../server/meter'
+import { reservationGraceMs } from '../../server/ai-cache'
 import {
   type Work,
   connection,
@@ -226,16 +227,20 @@ export default async function handler(req: Request) {
       ])
       if (error || failure) throw Error()
       const rows = []
+      const cutoff = Date.now() - reservationGraceMs()
       for (let start = 0; ; start += 500) {
         const page = await db
           .from('ledger')
-          .select('at,feature,version,attempt,status,input,cached,output,held,spent')
+          .select('key,at,feature,version,attempt,status,input,cached,output,held,spent')
           .eq('owner', o)
           .order('at')
           .order('key')
           .range(start, start + 499)
         if (page.error) throw Error()
-        rows.push(...page.data)
+        for (const { key, ...row } of page.data) {
+          const unresolved = row.status === 'pending' && row.held > 0 && Date.parse(row.at) <= cutoff
+          rows.push(unresolved ? { ...row, reservation: key } : row)
+        }
         if (page.data.length < 500) break
       }
       return json({

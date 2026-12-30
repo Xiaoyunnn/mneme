@@ -54,6 +54,15 @@ export function sampleUsage(): Usage {
   }
   const empty = { at: rows[0].at, attempt: 0, input: 0, cached: 0, output: 0, spent: 0, held: 0 }
   rows.push(
+    {
+      ...empty,
+      at: new Date(now - 600000).toISOString(),
+      feature: 'organize',
+      version: prices[0].version,
+      status: 'pending',
+      held: 12000000,
+      reservation: 'sample-organization-0',
+    },
     { ...empty, feature: 'ask', version: prices[1].version, status: 'failed' },
     { ...empty, feature: 'ocr', version: prices[0].version, status: 'pending', held: 24000000 },
     { ...empty, feature: 'cards', version: prices[0].version, status: 'block daily' },
