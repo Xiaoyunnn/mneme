@@ -1304,7 +1304,8 @@ summary {
   gap: 8px;
   margin-top: 18px;
 }
-.suggestion-actions button {
+.suggestion-actions button,
+.suggestion-actions button:hover {
   width: 100%;
   padding: 6px;
   font-size: 0.9rem;

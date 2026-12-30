@@ -383,13 +383,21 @@ test.describe('Reader organization', () => {
     await expect(link).toHaveText(first.title)
     await expect(link).toHaveAttribute('href', '/library/' + first.id + '?folder=Trading')
     await expect(panel).toContainText('1 of 4')
-    for (const text of ['Merge', 'Link', 'Keep Separate'])
+    const primaryActions = ['Merge', 'Link', 'Keep Separate']
+    for (const text of primaryActions)
       await expect(button(text)).toHaveCSS('background-color', 'rgb(19, 88, 82)')
     await expect(button('Dismiss')).toHaveCSS('background-color', 'rgb(230, 232, 234)')
     for (const width of [1440, 980, 390, 320]) {
       await p.setViewportSize({ width, height: 844 })
       await panel.scrollIntoViewIfNeeded()
       expect(await panel.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      for (const name of primaryActions) {
+        const action = button(name)
+        const before = await action.boundingBox()
+        await action.hover()
+        await expect(action).toHaveCSS('background-color', 'rgb(10, 72, 68)')
+        expect(await action.boundingBox()).toEqual(before)
+      }
     }
     await button('Next suggestion').click()
     await expect(link).toHaveText(second.title)
