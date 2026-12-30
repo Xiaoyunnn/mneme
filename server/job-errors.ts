@@ -94,6 +94,19 @@ const providerCodes = new Set([
 
 export class IndexTargetChanged extends Error {}
 
+const preservationErrors = {
+  title: 'AI returned an empty title.',
+  body: 'AI returned an empty note body.',
+  number: 'AI omitted or changed a number.',
+  code: 'AI omitted or changed a code block.',
+}
+
+export class SourcePreservationError extends Error {
+  constructor(readonly reason: keyof typeof preservationErrors) {
+    super('Source preservation failed · ' + preservationErrors[reason])
+  }
+}
+
 const embeddingMessages = {
   pending: 'A recent request for this passage is still pending.',
   saving: 'Waiting for another worker to save this passage’s embedding.',
@@ -136,6 +149,7 @@ export class ModelRequestError extends Error {
 }
 
 export function jobError(error: unknown): string {
+  if (error instanceof SourcePreservationError) return error.message
   if (error instanceof ReservationConflict)
     return (error.feature === 'index' ? embeddingMessages : organizeMessages)[error.reason]
   if (error instanceof GrammyError) {

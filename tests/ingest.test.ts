@@ -958,6 +958,84 @@ function wikiFixture() {
   return { s, source, organized, create, task }
 }
 
+test('Organize checks source values across the saved note and ignores list renumbering', async () => {
+  const { s, source, organized, task } = wikiFixture()
+  source.body = '1. 缓存 60 seconds.\n2. Retry after 12.5 seconds?'
+  const f = fixture(s)
+  await processAI(
+    f.store,
+    task,
+    provider({
+      ...organized,
+      summary: '缓存 60 seconds.',
+      markdown: '- Cache expiry',
+      questions: ['Retry after 12.5 seconds?'],
+    }),
+  )
+  assert.equal(
+    f.state.notes[0].body,
+    '缓存 60 seconds.\n\n- Cache expiry\n\n> Retry after 12.5 seconds?',
+  )
+})
+
+test('Rejected organization identifies the failed check without saving or logging evidence', async () => {
+  for (const reason of ['title', 'body', 'code', 'number']) {
+    const { s, source, organized, task } = wikiFixture()
+    const f = fixture(s)
+    if (reason === 'title') organized.title = ' '
+    if (reason === 'body') organized.markdown = ''
+    if (reason === 'code') source.body += '\n\n```js\nsecret()\n```'
+    if (reason === 'number') organized.markdown = 'Expires after 160 seconds.'
+    await assert.rejects(processAI(f.store, task, provider(organized)), (error: unknown) => {
+      assert.match(jobError(error), new RegExp(reason))
+      assert.doesNotMatch(jobError(error), /secret|60|缓存/)
+      return true
+    })
+    assert.deepEqual(f.state.notes[0], source)
+    assert.equal(f.work.length, 0)
+  }
+})
+
+test('Organize retries a rejected draft with distinct metered requests and saves only the valid result', async () => {
+  const { s, task, organized } = wikiFixture()
+  const f = fixture(s)
+  const queue = [{ kind: 'ai', key: 'organize', claim_id: uid(), tries: 1, payload: task }]
+  const states: string[] = []
+  const worker = {
+    ...f.store,
+    rpc: async (fn: string, args: { patch: { status?: string; payload: AIJob } }) => {
+      if (fn === 'claim') return queue.splice(0)
+      if (fn !== 'update_job') return f.store.rpc(fn, args)
+      const { status, payload } = args.patch
+      if (status) states.push(status)
+      if (status === 'ready') {
+        assert.equal(f.state.notes[0].v, 1)
+        queue.push({ kind: 'ai', key: 'organize', claim_id: uid(), tries: states.length + 1, payload })
+      }
+      return true
+    },
+  } as unknown as Store
+  const repairs: unknown[] = []
+  await drain(worker, 4, async (body, embedding) => {
+    const request = body as { messages: { content: string }[] }
+    const { repair } = JSON.parse(request.messages[1].content)
+    repairs.push(repair)
+    return provider(repair?.conservative ? organized : { ...organized, markdown: 'Expires soon.' })(
+      body,
+      embedding,
+    )
+  })
+  assert.deepEqual(repairs, [
+    undefined,
+    { reason: 'number', conservative: false },
+    { reason: 'number', conservative: true },
+  ])
+  assert.deepEqual(states, ['ready', 'ready', 'done'])
+  assert.equal(new Set(f.reservations.map((r) => (r as { k?: string }).k)).size, 3)
+  assert.equal(f.settled, 3)
+  assert.equal(f.state.notes[0].v, 2)
+})
+
 function mergedOrganization() {
   const { s, source, organized } = wikiFixture()
   const extra = uid()

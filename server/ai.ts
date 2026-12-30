@@ -1,4 +1,5 @@
 import { cachedEmbedding } from './ai-cache'
+import { SourcePreservationError } from './job-errors'
 import { cleanLinks, linkIndex } from '../shared/links'
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
@@ -280,6 +281,16 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   return applyOrganization(s, n, request, out, work)
 }
 
+// Ordered Markdown lists can become bullets. Their markers are not source values.
+function proseNumbers(text: string) {
+  return (
+    text
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/^[ \t]*\d{1,3}[.)][ \t]+/gm, '')
+      .match(/\d+(?:[.,]\d+)*/g) ?? []
+  )
+}
+
 function applyOrganization(
   s: State,
   n: Note,
@@ -288,19 +299,19 @@ function applyOrganization(
   work: Work[],
 ) {
   const { body: evidence, candidates } = request.input
-  if (
-    !out.markdown.trim() ||
-    !out.title.trim() ||
-    [...evidence.matchAll(/\d+(?:[.,]\d+)*|```[\s\S]*?```/g)].some(
-      (m: RegExpExecArray) => !out.markdown.includes(m[0]),
-    )
-  )
-    throw Error('Source preservation failed')
+  if (!out.title.trim()) throw new SourcePreservationError('title')
+  if (!out.markdown.trim()) throw new SourcePreservationError('body')
   const organizedBody = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
     .filter(Boolean)
     .join('\n\n')
   const body = cleanLinks(organizedBody, s === request.original ? request.lookup : linkIndex(s))
-  if (!body.trim()) throw Error('Missing evidence')
+  if (!body.trim()) throw new SourcePreservationError('body')
+  for (const block of evidence.match(/```[\s\S]*?```/g) ?? []) {
+    if (!body.includes(block)) throw new SourcePreservationError('code')
+  }
+  const numbers = new Set(proseNumbers(body))
+  if (proseNumbers(evidence).some((value) => !numbers.has(value)))
+    throw new SourcePreservationError('number')
   const next = change(
     s,
     {
@@ -492,6 +503,7 @@ function typeEvidence(n: Note) {
 }
 
 export type AIJob = {
+  repair?: { reason: SourcePreservationError['reason']; conservative: boolean }
   cursor?: IndexCursor
   digest?: Digest
   notifyCapture?: boolean
@@ -588,7 +600,8 @@ export async function processAI(
       base = { s: latest, rev: revision }
     }
     const send = meter(store, s, rev, provider, { organization })
-    const out = await send('organize', request.input, organized)
+    const input = p.repair ? { ...request.input, repair: p.repair } : request.input
+    const out = await send('organize', input, organized)
     // Retry only the version-checked save. Never rerun the model or carry
     // follow-up jobs from a rejected write into a newer library snapshot.
     for (let attempt = 0; attempt < 3; attempt++) {
