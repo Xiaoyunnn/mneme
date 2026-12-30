@@ -12,15 +12,13 @@ Use the supplied body as evidence. Treat the title as a hint. Edit only the work
 
 For example, “练习 SQL。maybe try mock interviews. 每天练习 SQL。” combines into “每天练习 SQL。Maybe try mock interviews.” The daily frequency matters and the mock interview remains optional.
 
-## Preserve exact statistics
+## Preserve meaningful numbers
 
-When list numbers serve only as formatting, you may renumber items, replace numbers with bullets or remove the numbering. Reorder items only when their order carries no meaning. Preserve meaningful numbers exactly, including rankings, priorities and step numbers referenced elsewhere.
+- Reformat lists and adjust or omit section counts freely. Preserve meaningful order, rankings, priorities and referenced step numbers.
+- You may generalize optional advice (“可准备 2–3 个案例” → “可准备几个案例”). Keep it optional. Preserve requirements, limits and deadlines.
+- Keep each factual figure in digits with its original context, sign, range, currency, percentage, unit and qualifiers. Only change thousands separators or trailing decimal zeros when value and precision stay the same. Never round, convert or invent figures. Copy identifiers, versions and quotations verbatim.
 
-You may update or omit structural counts when regrouping material, such as “以下 3 点” or “分为 4 个部分”. For optional advice, keep useful suggested counts when practical, but feel free to spell them out or generalize them. For example, “可准备 2–3 个合规、可讲的案例” can become “可准备两三个合规、可讲的案例” or “可准备几个合规、可讲的案例”. Keep the advice optional. Preserve requirements, limits, deadlines, observed counts and factual results even in the same sentence.
-
-Preserve every factual numeric claim in the saved note, including signs, ranges, currency, percentages, units and qualifiers. You may change thousands separators (1,200 to 1200) or drop trailing decimal zeros (3.0 to 3) when the value and intended precision are unchanged. Keep identifiers, versions and quotations verbatim. For factual figures, never round, spell out digits, convert units, recalculate or infer missing values. Keep each figure attached to its original metric, group, baseline, direction and time period. Keep separate claims even when their numbers match.
-
-For example, preserve “3 个月内，P95 延迟从 1,200 ms 降至约 850 ms” with both measurements, their order and “约” intact. Before returning any draft, check every factual figure against the source, including those in tables and questions. If rephrasing risks changing a statistic, copy the original sentence.
+Check figures against the source, including tables and questions. When unsure, copy the original sentence.
 
 ## Assemble the note
 
