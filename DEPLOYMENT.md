@@ -228,6 +228,8 @@ ALLOW_PAID_SMOKE=yes node --env-file=.local/env --import tsx scripts/smoke.ts
 
 Compare Settings → AI usage to provider usage by the original timestamps, model versions and token categories. Dashboard reads spend without model calls. The application limit excludes taxes, other clients using the key and provider corrections. Warnings begin at 80%. Timeouts or crashes keep reservations held. Retries incur separate reservations. Never delete a ledger row to free capacity.
 
+For semantic indexing, a duplicate reservation triggers a lookup of the original attempt and both embedding caches. A recent pending or settled attempt without a saved result waits for the queue's next check. The waiting period is 90 seconds from reservation or `AI_TIMEOUT_MS` plus 30 seconds, whichever is longer. After that period, a worker can reserve the next attempt under `AI_MAX_RETRIES` (default 2, maximum 2). A confirmed failure can use that next attempt immediately. Job retries do not reset these attempt numbers. A second provider call can incur a second charge. Existing failed jobs require **Retry job** after deployment.
+
 ```sql
 select at,feature,version,key,attempt,status,input,cached,output,reasoning,
        spent/1e9::numeric usd, held/1e9::numeric unresolved

@@ -1,3 +1,4 @@
+import { cachedEmbedding } from './ai-cache'
 import { cleanLinks, linkIndex } from '../shared/links'
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
@@ -325,23 +326,13 @@ export async function indexNote(
   // checked on every claim and again by save_chunk.
   const start = cursor?.model === model ? cursor.next : 0
   const end = Math.min(parts.length, start + 3)
-  async function cached(digest: string) {
-    const { data, error } = await store.db
-      .from('chunks')
-      .select('embedding')
-      .eq('owner', owner)
-      .eq('hash', digest)
-      .eq('model', model)
-      .limit(1)
-    if (error) throw Error('Database unavailable')
-    return data?.[0]?.embedding as string | undefined
-  }
   let primary = ''
   for (let part = start; part < end; part++) {
     const text = parts[part],
       digest = hash(text)
     const embedding =
-      (await cached(digest)) || JSON.stringify(await run('index', text, vector, model, true))
+      (await cachedEmbedding(store, model, digest)) ||
+      JSON.stringify(await run('index', text, vector, model, true))
     if (!part) primary = embedding
     const { error } = await store.db.rpc('save_chunk', {
       o: owner,
@@ -361,7 +352,7 @@ export async function indexNote(
   if (end < parts.length) return { model, next: end }
   // Keep vectors out of job payloads, even across a retry of the final search.
   if (start) {
-    primary = (await cached(hash(parts[0]))) || ''
+    primary = (await cachedEmbedding(store, model, hash(parts[0]))) || ''
     if (!primary) {
       checkIndexTarget((await store.read()).s, n, epoch)
       throw Error('Stale chunk')

@@ -93,6 +93,23 @@ const providerCodes = new Set([
 
 export class IndexTargetChanged extends Error {}
 
+const embeddingMessages = {
+  pending: 'A recent request for this passage is still pending.',
+  saving: 'Waiting for another worker to save this passage’s embedding.',
+  stale: 'An earlier embedding request is still unsettled. Retry limit reached. Check AI usage.',
+  missing: 'The embedding request settled without a saved result. Retry limit reached.',
+  failed: 'The previous embedding request failed. Retry limit reached.',
+}
+
+export class EmbeddingConflict extends Error {
+  constructor(readonly reason: keyof typeof embeddingMessages) {
+    super(embeddingMessages[reason])
+  }
+  get retryable() {
+    return this.reason === 'pending' || this.reason === 'saving'
+  }
+}
+
 export class ModelRequestError extends Error {
   constructor(
     readonly status: number,
@@ -103,6 +120,7 @@ export class ModelRequestError extends Error {
 }
 
 export function jobError(error: unknown): string {
+  if (error instanceof EmbeddingConflict) return embeddingMessages[error.reason]
   if (error instanceof GrammyError) {
     const method = error.method === 'getFile' || error.method === 'sendMessage' ? ' ' + error.method : ''
     const code = Number.isInteger(error.error_code) ? ' ' + error.error_code : ''

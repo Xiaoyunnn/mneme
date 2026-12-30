@@ -1,3 +1,4 @@
+import { cachedResponse, recoverEmbedding } from './ai-cache'
 import { IndexTargetChanged, ModelRequestError } from './job-errors'
 import { z } from 'zod'
 import { allowed, note, type Kind, type Note, type State } from '../shared/core'
@@ -166,21 +167,16 @@ export function meter(
     }
     const keyFor = (revision: number) => hash('v1' + feature + serial + ':' + revision)
     const o = store.o
-    const key = keyFor(await guard())
-    const cached = await store.db
-      .from('responses')
-      .select('value')
-      .eq('owner', o)
-      .eq('key', key)
-      .maybeSingle()
-    if (cached.data) {
+    const cached = await cachedResponse(store, keyFor(await guard()))
+    if (cached !== undefined) {
       await guard()
-      return schema.parse(cached.data.value)
+      return schema.parse(cached)
     }
     async function reserve(attempt: number) {
       let expected = await guard()
       for (let conflict = 0; conflict < 3; conflict++) {
-        const k = keyFor(expected) + '-' + attempt
+        const key = keyFor(expected)
+        const k = key + '-' + attempt
         const status = await store.rpc<string>('reserve', {
           k,
           f: feature,
@@ -192,7 +188,8 @@ export function meter(
           attempts: limits.attempts,
           expected,
         })
-        if (status === 'pending') return k
+        if (status === 'pending') return { k, key, status }
+        if (status === 'duplicate' && target) return { k, key, status }
         // A stale revision returns disabled before reserve creates a ledger row.
         // Retry only when a new snapshot still permits this exact passage.
         if (target && status === 'disabled') {
@@ -208,7 +205,14 @@ export function meter(
     }
     const retries = Math.max(0, Math.min(2, Number(env.AI_MAX_RETRIES ?? 2)))
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const k = await reserve(attempt)
+      const { k, key, status } = await reserve(attempt)
+      if (status === 'duplicate') {
+        if (typeof content !== 'string') throw Error('Invalid embedding input')
+        const result = await recoverEmbedding(store, key, attempt, model, content, attempt < retries)
+        if (result === undefined) continue
+        await guard()
+        return schema.parse(result)
+      }
       try {
         await guard()
       } catch (error) {

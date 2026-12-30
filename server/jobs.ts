@@ -1,5 +1,5 @@
 import { type Checkpoint, withLease } from './lease'
-import { IndexTargetChanged, jobError } from './job-errors'
+import { EmbeddingConflict, IndexTargetChanged, jobError } from './job-errors'
 import { connection, production, env, enqueue, type Store } from './db'
 import { assets } from '../shared/portable'
 import { completion, processExtraction, type Extraction } from './ingest'
@@ -75,6 +75,8 @@ export async function drain(store: Store, limit: number = 4) {
           ...(item.kind === 'telegram' && item.payload.cmd === 'ask' ? {} : { payload: null }),
         }
       } catch (e) {
+        if (e instanceof EmbeddingConflict)
+          return { status: e.retryable && item.tries < 3 ? 'ready' : 'failed', error: jobError(e) }
         const msg = e instanceof Error ? e.message : ''
         const retry =
           item.tries < 3 &&

@@ -348,6 +348,21 @@ function FailedJobActions({
   )
 }
 
+function jobMessage(job: Usage['jobs'][number]) {
+  switch (job.error) {
+    case 'block daily':
+      return 'This request would exceed the daily AI budget.'
+    case 'block monthly':
+      return 'This request would exceed the monthly AI budget.'
+    case 'block attempts':
+      return 'The daily AI request limit has been reached.'
+    case 'duplicate':
+      if (job.feature === 'index')
+        return 'This passage was already requested. Retry to check for a saved embedding and resume indexing.'
+  }
+  return job.error
+}
+
 function JobDetails({ job }: { job: Usage['jobs'][number] }) {
   const expired = job.error === 'Lease expired'
   const seconds = job.elapsed_ms == null ? null : Math.floor(job.elapsed_ms / 1000)
@@ -380,7 +395,7 @@ function JobDetails({ job }: { job: Usage['jobs'][number] }) {
         job.error && (
           <p className="text-muted">
             {job.status === 'failed' ? '' : 'Last attempt · '}
-            {job.error}
+            {jobMessage(job)}
           </p>
         )
       )}

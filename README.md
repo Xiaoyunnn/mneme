@@ -82,6 +82,8 @@ Semantic indexing saves progress after each passage and yields to the queue afte
 
 Editing the indexed note or changing its AI permissions stops work on the old version. Changing the embedding model restarts indexing for that note. For a job already marked **Failed**, choose **Retry job** in Background jobs. It can resume when the model, note version and permissions still match. Each new embedding counts toward AI limits.
 
+When another worker has already requested the same passage, Mneme checks for a saved response or a reusable embedding. A recent pending request or a newly settled request with no saved result gets time to finish. The queue checks again automatically. A failed request can retry immediately. After the waiting period, a missing result can also use a new metered attempt, subject to the configured retry and spending limits. An unsettled original request keeps its budget reservation. A budget block stops processing and shows the specific limit in Settings.
+
 If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
 
 ## Work with notes in Codex

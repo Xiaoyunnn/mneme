@@ -19,11 +19,11 @@ import { prepare } from '../scripts/initial-import'
 import { article } from '../server/extract/web'
 import { readPdf } from '../server/extract/pdf'
 import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
-import { processAI, type AIJob } from '../server/ai'
+import { chunks, processAI, type AIJob } from '../server/ai'
 import { meter, type Provider, routes, vector } from '../server/meter'
-import { IndexTargetChanged, jobError } from '../server/job-errors'
+import { EmbeddingConflict, IndexTargetChanged, jobError } from '../server/job-errors'
 import { drain } from '../server/jobs'
-import { job, type Store, type Work } from '../server/db'
+import { hash, job, type Store, type Work } from '../server/db'
 import { deliver, receive, type Payload } from '../server/telegram'
 
 Object.assign(process.env, {
@@ -485,11 +485,192 @@ function indexFixture(
     f,
     embed,
     writes,
+    cache,
     get searches() {
       return searches
     },
   }
 }
+
+// Simulate a second worker winning the reservation after the initial cache miss.
+function competingIndex(status: string, ageMs: number = 0) {
+  const s = capture('示例')
+  const index = indexFixture(s)
+  const { store, task, embed } = index
+  const attempts: string[] = []
+  const settlements: string[] = []
+  const result = Array(1536).fill(0.5)
+  const options = { response: false, chunk: false, revoke: false, missing: false, retryStatus: '' }
+  const at = new Date(Date.now() - ageMs).toISOString()
+  const from = (table: string) => {
+    if (table !== 'ledger' && table !== 'responses') return store.db.from(table)
+    const filters: Record<string, string> = {}
+    const query = {
+      select: () => query,
+      eq: (key: string, value: string) => {
+        filters[key] = value
+        return query
+      },
+      maybeSingle: () => {
+        assert.equal(filters.owner, store.o)
+        if (table === 'responses')
+          return { data: attempts.length && options.response ? { value: result } : null }
+        assert.equal(filters.feature, 'index')
+        assert.equal(filters.key, attempts[0])
+        if (options.revoke) s.notes[0].allow = false
+        return { data: options.missing ? null : { status, at } }
+      },
+      upsert: () => ({}),
+    }
+    return query
+  }
+  const worker = {
+    ...store,
+    db: { ...store.db, from },
+    rpc: async (name: string, args: { k: string; attempt_no: number }) => {
+      if (name === 'reserve') {
+        attempts.push(args.k)
+        if (args.attempt_no === 0) {
+          if (options.chunk) index.cache.set(hash(chunks(s.notes[0])[0]), JSON.stringify(result))
+          return 'duplicate'
+        }
+        if (options.retryStatus) return options.retryStatus
+      }
+      if (name === 'settle') settlements.push(args.k)
+      return store.rpc(name, args)
+    },
+  } as unknown as Store
+  return {
+    ...index,
+    worker,
+    attempts,
+    settlements,
+    options,
+    result,
+    run: () => processAI(worker, task, embed),
+  }
+}
+
+test('a competing embedding can finish in either cache without another paid request', async () => {
+  for (const source of ['response', 'chunk'] as const) {
+    const indexed = competingIndex('settled')
+    indexed.options[source] = true
+    await indexed.run()
+    assert.deepEqual(indexed.writes, [0])
+    assert.equal(indexed.cache.values().next().value, JSON.stringify(indexed.result))
+    assert.deepEqual(indexed.settlements, [])
+    assert.equal(indexed.attempts.length, 1)
+  }
+})
+
+test('pending embeddings resume from a saved response on the next claim without paying again', async () => {
+  const indexed = competingIndex('pending')
+  await assert.rejects(indexed.run(), /still pending/)
+  indexed.options.response = true
+  await indexed.run()
+  assert.deepEqual(indexed.writes, [0])
+  assert.equal(indexed.attempts.length, 1)
+  assert.deepEqual(indexed.settlements, [])
+})
+
+test('recent pending and settling embeddings wait in the queue and keep the checkpoint', async () => {
+  for (const status of ['pending', 'settled']) {
+    const { worker, task, attempts, settlements } = competingIndex(status)
+    const outcomes: { status?: string; error?: string; payload?: unknown }[] = []
+    for (const tries of [1, 3]) {
+      const payload = { ...task, cursor: { model: routes.embed, next: 0 } }
+      const queue = [{ kind: 'ai', key: 'index', claim_id: uid(), tries, payload }]
+      await drain({
+        ...worker,
+        rpc: async (fn: string, args: { patch: object; attempt_no?: number }) => {
+          if (fn === 'claim') return queue.splice(0)
+          if (fn === 'update_job') {
+            outcomes.push(args.patch)
+            return true
+          }
+          assert.equal(fn, 'reserve')
+          assert.equal(args.attempt_no, 0)
+          return worker.rpc(fn, args)
+        },
+      } as unknown as Store)
+    }
+    assert.deepEqual(
+      outcomes.map((o: { status?: string }) => o.status),
+      ['ready', 'failed'],
+    )
+    for (const outcome of outcomes) {
+      assert.match(outcome.error!, status === 'pending' ? /still pending/ : /Waiting for another worker/)
+      assert(!('payload' in outcome))
+    }
+    assert.equal(attempts.length, 2)
+    assert.deepEqual(settlements, [])
+  }
+})
+
+test('failed, stale or lost embeddings get one separately metered retry without touching the original', async (t: test.TestContext) => {
+  process.env.AI_MAX_RETRIES = '1'
+  t.after(() => {
+    process.env.AI_MAX_RETRIES = '0'
+  })
+  for (const status of ['failed', 'pending', 'settled']) {
+    const indexed = competingIndex(status, status === 'failed' ? 0 : 300_000)
+    await indexed.run()
+    const [first, retry] = indexed.attempts
+    assert.match(first, /-0$/)
+    assert.equal(retry, first.replace(/-0$/, '-1'))
+    assert.deepEqual(indexed.settlements, [retry])
+    assert.equal(indexed.f.reservations.length, 1)
+    assert.deepEqual(indexed.writes, [0])
+  }
+})
+
+test('a fresh budget block prevents dispatch of a stale embedding retry', async (t: test.TestContext) => {
+  process.env.AI_MAX_RETRIES = '2'
+  t.after(() => {
+    process.env.AI_MAX_RETRIES = '0'
+  })
+  const indexed = competingIndex('pending', 300_000)
+  indexed.options.retryStatus = 'block daily'
+  await assert.rejects(indexed.run(), (e: unknown) => jobError(e) === 'block daily')
+  assert.equal(indexed.attempts.length, 2)
+  assert.deepEqual(indexed.settlements, [])
+  assert.deepEqual(indexed.writes, [])
+})
+
+test('embedding recovery respects original budget restrictions and retry limits', async () => {
+  for (const status of [
+    'block daily',
+    'block monthly',
+    'block attempts',
+    'failed',
+    'pending',
+    'settled',
+  ]) {
+    const indexed = competingIndex(status, 300_000)
+    await assert.rejects(indexed.run(), (error: unknown) => {
+      if (status.startsWith('block')) return jobError(error) === status
+      return (
+        error instanceof EmbeddingConflict &&
+        !error.retryable &&
+        /Retry limit reached/.test(jobError(error))
+      )
+    })
+    assert.equal(indexed.attempts.length, 1)
+    assert.deepEqual(indexed.writes, [])
+    assert.deepEqual(indexed.settlements, [])
+  }
+})
+
+test('embedding recovery fails closed on missing accounting or revoked permissions', async () => {
+  const absent = competingIndex('pending')
+  absent.options.missing = true
+  await assert.rejects(absent.run(), /Database unavailable/)
+  const privateNote = competingIndex('settled')
+  privateNote.options.revoke = privateNote.options.response = true
+  await assert.rejects(privateNote.run(), /Indexing permissions changed/)
+  assert.deepEqual(privateNote.writes, [])
+  assert.deepEqual(privateNote.settlements, [])
+})
 
 test('index jobs resume after interruption, limit each claim and search only after the last passage', async () => {
   const s = capture('One\n\n二\n\nThree\n\n四\n\nFive\n\n六')

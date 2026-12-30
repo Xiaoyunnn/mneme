@@ -168,6 +168,45 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
 
 test.describe('Settings requests', () => {
   test.use({ serviceWorkers: 'block' })
+  test('explains older indexing conflicts and each budget restriction', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
+    await signedIn(p, uid())
+    const jobs = ['duplicate', 'block daily', 'block monthly', 'block attempts'].map(
+      (error: string) => ({
+        key: uid(),
+        kind: 'ai',
+        feature: 'index',
+        status: 'failed',
+        error,
+      }),
+    )
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action } = route.request().postDataJSON()
+      if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
+      expect(action).toBe('usage')
+      return route.fulfill({
+        json: {
+          server: false,
+          rows: [],
+          jobs,
+          prices: [],
+          routes: {},
+          limits: { monthly: 10, daily: 1, attempts: 100 },
+        },
+      })
+    })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const list = p.getByRole('region', { name: 'Background jobs' })
+    await expect(list).toContainText('Retry to check for a saved embedding')
+    await expect(list).toContainText('exceed the daily AI budget')
+    await expect(list).toContainText('exceed the monthly AI budget')
+    await expect(list).toContainText('daily AI request limit has been reached')
+    await expect(list).not.toContainText('duplicate')
+  })
+
   test('locks the button until the request resolves or fails', async ({ page: p }: { page: Page }) => {
     await signedIn(p, uid())
     const jobs = [
