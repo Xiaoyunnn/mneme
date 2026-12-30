@@ -201,7 +201,7 @@ export default async function handler(req: Request) {
       db
         .from('jobs')
         .select(
-          'status,key,kind,error,tries,elapsed_ms,last_step,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0,command:payload->>cmd,attachment:payload->file->>mime',
+          'status,key,kind,error,tries,lease,elapsed_ms,last_step,source:payload->>id,step:payload->>kind,feature:payload->>f,target:payload->ids->>0,command:payload->>cmd,attachment:payload->file->>mime',
         )
         .eq('owner', o)
         .in('status', ['failed', 'ready', 'running'])
@@ -242,6 +242,7 @@ export default async function handler(req: Request) {
         rows,
         prices,
         jobs,
+        serverTime: Date.now(),
         limits,
         routes,
         server: !serverAIRestriction(),

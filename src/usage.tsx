@@ -7,6 +7,7 @@ import { state as s, api, sync, demo, zone } from './store'
 import { type Note, day, classificationCandidates, indexCandidates } from '../shared/core'
 import { totals, period, money, type Row } from '../shared/usage'
 export interface Usage {
+  serverTime?: number
   server: boolean
   telegram: boolean
   mirror: boolean
@@ -26,6 +27,7 @@ export interface Usage {
     status: string
     error?: string | null
     tries?: number
+    lease?: string | null
     elapsed_ms?: number | null
     last_step?: string | null
     kind: string
@@ -121,7 +123,12 @@ export function UsagePanel() {
       {data && (
         <>
           <Budget data={data} />
-          <Jobs jobs={data.jobs} load={load} update={updateJob} />
+          <Jobs
+            jobs={data.jobs}
+            clockOffset={data.serverTime && refreshed ? data.serverTime - refreshed.getTime() : 0}
+            load={load}
+            update={updateJob}
+          />
           <Activity data={data} />
           <HistoricalClassification data={data} load={load} />
           {!demo && data.server && s.prefs.ai && s.prefs.index && (
@@ -394,10 +401,48 @@ function JobDetails({ job }: { job: Job }) {
   )
 }
 
-function Jobs({ jobs, load, update }: { jobs: Job[]; load: () => Promise<void>; update: JobAction }) {
+const readyAt = (job: Job) => Date.parse(job.lease ?? '') || 0
+
+function jobStatus(job: Job, now: number) {
+  if (job.status === 'failed') return 'Failed'
+  if (job.status === 'running') return 'Running'
+  if (!job.error) return 'Queued'
+  const due = readyAt(job)
+  if (!due) return 'Retry pending'
+  if (due <= now) return 'Ready to retry'
+  return 'Retry pending · ' + Math.ceil((due - now) / 1000) + 's remaining'
+}
+
+function Jobs({
+  jobs,
+  clockOffset,
+  load,
+  update,
+}: {
+  jobs: Job[]
+  clockOffset: number
+  load: () => Promise<void>
+  update: JobAction
+}) {
+  const [now, setNow] = useState(() => Date.now() + clockOffset)
+  useEffect(() => {
+    const until = jobs.reduce(
+      (end, job) => (job.status === 'ready' ? Math.max(end, readyAt(job)) : end),
+      0,
+    )
+    let timer: number
+    function tick() {
+      const time = Date.now() + clockOffset
+      setNow(time)
+      if (time < until) timer = window.setTimeout(tick, Math.min(1000, until - time))
+    }
+    tick()
+    return () => window.clearTimeout(timer)
+  }, [jobs, clockOffset])
   const titles = useMemo(() => new Map(s.notes.map((n: Note) => [n.id, n.title])), [s.notes])
   const failed = jobs.filter((j: Job) => j.status === 'failed')
   const active = jobs.filter((j: Job) => j.status !== 'failed')
+  const ready = active.filter((j) => j.status === 'ready')
   return (
     <section className="stack" aria-label="Background jobs">
       <h3>Background jobs</h3>
@@ -417,20 +462,12 @@ function Jobs({ jobs, load, update }: { jobs: Job[]; load: () => Promise<void>; 
                   ? 'Telegram attachment and confirmation'
                   : 'Telegram save confirmation'
                 : label(j.feature || j.step || j.kind)
-              const status =
-                j.status === 'failed'
-                  ? 'Failed'
-                  : j.status === 'running'
-                    ? 'Running'
-                    : j.error
-                      ? 'Retry pending'
-                      : 'Queued'
               return (
                 <li key={j.key} className="usage-job">
                   <div className="usage-row">
                     <strong>{name}</strong>
                     <span className="usage-tag" data-state={j.status}>
-                      {status}
+                      {jobStatus(j, now)}
                     </span>
                   </div>
                   {title && <p>{title}</p>}
@@ -440,8 +477,9 @@ function Jobs({ jobs, load, update }: { jobs: Job[]; load: () => Promise<void>; 
               )
             })}
           </ul>
-          {!demo && active.some((j: Job) => j.status === 'ready') && (
+          {!demo && ready.length > 0 && (
             <AsyncButton
+              disabled={!ready.some((j) => readyAt(j) <= now)}
               onAction={async () => {
                 await api('worker')
                 await sync()

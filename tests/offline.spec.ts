@@ -172,6 +172,49 @@ function usage(jobs: object[]) {
 
 test.describe('Settings requests', () => {
   test.use({ serviceWorkers: 'block' })
+  test('Retry countdown uses server time and enables processing only when work is due', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
+    await signedIn(p, uid())
+    const localTime = Date.parse('2026-12-28T02:00:00Z')
+    await p.clock.setFixedTime(localTime)
+    const serverTime = Date.parse('2026-12-28T02:05:00Z')
+    const jobs: object[] = [
+      {
+        key: uid(),
+        kind: 'ai',
+        feature: 'organize',
+        status: 'ready',
+        error: 'Model unavailable',
+        lease: new Date(serverTime + 42000).toISOString(),
+      },
+    ]
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action } = route.request().postDataJSON()
+      if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
+      expect(action).toBe('usage')
+      return route.fulfill({ json: { ...usage(jobs), serverTime } })
+    })
+    await p.setViewportSize({ width: 320, height: 844 })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const list = p.getByRole('region', { name: 'Background jobs' })
+    const process = list.getByRole('button', { name: 'Process next job' })
+    await expect(list).toContainText('Retry pending · 42s remaining')
+    await expect(process).toBeDisabled()
+    expect(await list.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await p.clock.setFixedTime(localTime + 41000)
+    await expect(list).toContainText('Retry pending · 1s remaining')
+    await p.clock.setFixedTime(localTime + 42000)
+    await expect(list).toContainText('Ready to retry')
+    await expect(process).toBeEnabled()
+    jobs.push({ key: uid(), kind: 'ai', feature: 'index', status: 'ready' })
+    await p.reload()
+    await expect(list).toContainText('Retry pending · 42s remaining')
+    await expect(process).toBeEnabled()
+  })
+
   test('explains older indexing conflicts and each budget restriction', async ({
     page: p,
   }: {

@@ -91,7 +91,15 @@ export function sampleUsage(): Usage {
         elapsed_ms: 32000,
         last_step: 'Indexed 7 of 12 passages',
       },
-      { key: 'sample-3', kind: 'ai', feature: 'organize', status: 'ready' },
+      {
+        key: 'sample-3',
+        kind: 'ai',
+        feature: 'organize',
+        status: 'ready',
+        tries: 1,
+        error: 'Source preservation failed · AI omitted or changed a number.',
+        lease: new Date(Date.now() + 42000).toISOString(),
+      },
     ],
   }
 }

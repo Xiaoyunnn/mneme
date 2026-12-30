@@ -2008,7 +2008,7 @@ form:not(.capture, .stack) {
   flex: 1 1 auto;
 }
 .usage-job .usage-row > strong {
-  flex: 1;
+  flex: 1 1 9rem;
 }
 .usage-card > .usage-row > span:has(b) {
   display: flex;
@@ -2063,6 +2063,7 @@ form:not(.capture, .stack) {
 }
 .usage-tag {
   padding: 2px 9px;
+  font-variant-numeric: tabular-nums;
   font-size: 0.8125rem;
   font-weight: bold;
   border-radius: 20px;
