@@ -978,6 +978,53 @@ test('Organize checks source values across the saved note and ignores list renum
   )
 })
 
+test('Organize accepts equivalent numeric formatting and common unit abbreviations', async () => {
+  const { s, source, organized, task } = wikiFixture()
+  source.body = '1. 费用 $1,200.00，提升 35.0％。\n2) 3.00 seconds, 1,234,567.890 ms, 12.50 kg.'
+  const f = fixture(s)
+  const markdown = '- 费用 $1200，提升 **35**%。\n- 3 s, 1234567.89ms, 12.5kg.'
+  await processAI(f.store, task, provider({ ...organized, markdown }))
+  assert.equal(f.state.notes[0].body, markdown)
+})
+
+test('Organize allows suggested counts and section counts to be rephrased', async () => {
+  for (const [original, markdown] of [
+    ['可准备 2–3 个合规、可讲的案例，用来说明节省了 30%。', '可准备几个合规、可讲的案例说明节省了 30%。'],
+    ['以下 3 点分为 4 个部分，建议列出 5 个问题。', '建议列出几个问题。'],
+    ['You could prepare 2-3 examples for the following 4 sections.', 'Consider preparing a few examples.'],
+  ]) {
+    const { s, source, organized, task } = wikiFixture()
+    source.body = original
+    const f = fixture(s)
+    await processAI(f.store, task, provider({ ...organized, markdown }))
+    assert.equal(f.state.notes[0].body, markdown)
+  }
+})
+
+test('Organize rejects changed values, currencies, percentages and measurements', async () => {
+  for (const [original, markdown] of [
+    ['可准备 2–3 个案例说明节省了 30%。', '可准备几个案例说明节省了 20%。'],
+    ['必须准备 3 个案例。', '必须准备案例。'],
+    ['已准备 5 个案例。', '已准备案例。'],
+    ['建议准备 3 个月的案例。', '建议准备几个月的案例。'],
+    ['35%', '35'],
+    ['$1,200', '€1200'],
+    ['60 ms', '60 seconds'],
+    ['3.0 公斤', '3 米'],
+    ['-3.00%', '3%'],
+    ['1,200.01', '1200'],
+    ['12,34', '1234'],
+    ['v3.0', 'v3'],
+    ['9007199254740993', '9007199254740992'],
+  ]) {
+    const { s, source, organized, task } = wikiFixture()
+    source.body = original
+    const f = fixture(s)
+    await assert.rejects(processAI(f.store, task, provider({ ...organized, markdown })), /number/)
+    assert.equal(f.state.notes[0].body, original)
+  }
+})
+
 test('Rejected organization identifies the failed check without saving or logging evidence', async () => {
   for (const reason of ['title', 'body', 'code', 'number']) {
     const { s, source, organized, task } = wikiFixture()

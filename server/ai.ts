@@ -281,14 +281,72 @@ export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run
   return applyOrganization(s, n, request, out, work)
 }
 
+// Normalize decimal notation as text so long values never lose precision.
+// Leave identifiers, dotted versions and ambiguous comma groupings intact.
+function numericValue(raw: string) {
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(raw)) return raw
+  const [whole, fraction] = raw.replaceAll(',', '').split('.')
+  const decimals = fraction?.match(/^.*[1-9]/)?.[0]
+  return decimals ? whole + '.' + decimals : whole
+}
+
+const measurement =
+  /^(?:[%‰]|毫秒|秒|分钟|小时|公斤|千克|公里|米|厘米|万元|万|亿|元|(?:ms|milliseconds?|s|secs?|seconds?|min|mins|minutes?|h|hrs?|hours?|kg|g|km|cm|mm|m|mb|gb|tb|percent)\b)/i
+const unitAliases: Record<string, string> = {
+  percent: '%',
+  millisecond: 'ms',
+  second: 's',
+  sec: 's',
+  minute: 'min',
+  hour: 'h',
+  hr: 'h',
+}
+
 // Ordered Markdown lists can become bullets. Their markers are not source values.
 function proseNumbers(text: string) {
-  return (
-    text
-      .replace(/```[\s\S]*?```/g, '')
-      .replace(/^[ \t]*\d{1,3}[.)][ \t]+/gm, '')
-      .match(/\d+(?:[.,]\d+)*/g) ?? []
-  )
+  const prose = text
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/^[ \t]*\d{1,3}[.)][ \t]+/gm, '')
+    .replaceAll('**', '')
+    .replaceAll('％', '%')
+    .replaceAll('￥', '¥')
+    .replaceAll('−', '-')
+    // Exempt only the count phrase. The same sentence may contain real statistics.
+    .replace(
+      /(?:以下|下列|分为|分成|归纳为|总结为)[ \t]*\d+[ \t]*个?(?:要点|部分|方面|章节|点(?![钟半]))/g,
+      ' ',
+    )
+    .replace(
+      /(?:可(?:以)?|建议|不妨)(?:准备|列出|整理|挑选|选取)[ \t]*\d+(?:[ \t]*[-–—~～至到][ \t]*\d+)?[ \t]*个[ \t]*(?:(?:合规|可讲|典型|具体|相关|简短|代表性|常见)[、和]?){0,3}的?(?:案例|例子|问题|要点|故事)/g,
+      ' ',
+    )
+    .replace(
+      /\b(?:the following|divided into|split into) +\d+ +(?:points|parts|sections)\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:you (?:can|could)|consider|try) +(?:prepar(?:e|ing)|list(?:ing)?|choos(?:e|ing)) +\d+(?: *(?:[-–—]|to) *\d+)? +(?:examples|cases|questions|stories|points)\b/gi,
+      ' ',
+    )
+  const values = []
+  for (const match of prose.matchAll(/\d+(?:[.,]\d+)*/g)) {
+    const raw = match[0]
+    const before = prose.slice(Math.max(0, match.index - 16), match.index)
+    const after = prose.slice(match.index + raw.length, match.index + raw.length + 32)
+    const currency = /(?:\bUS\$|\bS\$|[$€£¥]|\b(?:USD|SGD|CNY|EUR|GBP))[ \t]*$/i
+    const prefix = before.match(currency)?.[0] ?? ''
+    const suffix = after.match(/^[ \t]*(USD|SGD|CNY|EUR|GBP)\b/i)?.[1] ?? ''
+    const sign = /(?<!\d)-$/.test(before.slice(0, before.length - prefix.length)) ? '-' : ''
+    const unit = after.replace(/^[ \t]+/, '').match(measurement)?.[0].toLowerCase() ?? ''
+    const value = !prefix && /[a-z]$/i.test(before) ? raw : numericValue(raw)
+    values.push(
+      sign +
+        (prefix.trim() || suffix).toUpperCase() +
+        value +
+        (unitAliases[unit.replace(/s$/, '')] ?? unit),
+    )
+  }
+  return values
 }
 
 function applyOrganization(
