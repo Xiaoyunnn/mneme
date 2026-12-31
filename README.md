@@ -219,3 +219,17 @@ The browser suite captures [Today](screens/Today.png), [Library](screens/Library
 - Every signed-in device automatically caches the 15 most recently edited entries, bookmarks and session dependencies, plus queued operations. Attachments require a connection. A short session journal covers reload during writes. Resolve conflicts from Settings. Sign-out clears the local cache and asks before discarding pending work. Browser eviction can erase unsynced work. Treat device access as access to the local copy. Reconnect to refresh permissions and use a single tab for offline work.
 - Images and PDFs stay in private Storage. Remote Markdown images are blocked. Image analysis and scanned PDF transcription require explicit permission and a verified vision price. Unpriced requests are denied. Exact matches and manual review continue without AI. Use short, precise quotes when making cards. A changed supporting quote or a restricted source suspends the card. Reconcile it through the source's review cards.
 - The mirror reads active notes including the owner's private ones. Keep its token as sensitive as the vault. Model and Telegram privacy preferences are separate from authorized owner exports. See [portability](DEPLOYMENT.md#portability-and-rollback).
+
+## Check staged files for credentials
+
+Install [Gitleaks](https://github.com/gitleaks/gitleaks) v8.30.1 or later on your PATH
+(`brew install gitleaks` on macOS). With Node 24 available, run `npm run hooks:install`
+once per clone. This sets the local Git hooks directory to `.githooks`, replacing any
+previous `core.hooksPath` setting. Run `npm run check:secrets` to check the index manually.
+
+The pre-commit hook scans complete staged file versions locally, including partially
+staged files. It blocks private paths, known local credential values, common service
+tokens and Gitleaks findings. A missing scanner or scan error blocks the commit.
+Remove the sensitive content and stage the corrected file again. Rotate any credential
+that has already been exposed. Local hooks can be bypassed and cannot detect every
+secret, especially in images or archives. Review the staged diff before publishing.

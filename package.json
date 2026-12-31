@@ -59,6 +59,8 @@
     "test:db": "node --import tsx tests/db.ts",
     "test:schedule": "node --import tsx --test tests/schedule.test.ts",
     "smoke": "node --import tsx scripts/smoke.ts",
-    "verify": "npm run lint && npm test && npm run build && npm run browser"
+    "verify": "npm run lint && npm test && npm run build && npm run browser",
+    "hooks:install": "git config --local core.hooksPath .githooks",
+    "check:secrets": "node scripts/check-secrets.mjs"
   }
 }
