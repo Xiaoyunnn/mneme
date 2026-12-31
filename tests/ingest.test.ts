@@ -1069,7 +1069,12 @@ test('Flagged organization finishes once and only retries after explicit disappr
       return true
     },
   } as unknown as Store
-  await drain(worker, 4, provider({ ...organized, markdown: 'Expires soon.' }))
+  const requests: object[] = []
+  const flagged: Provider = async (body, embedding) => {
+    requests.push(body)
+    return provider({ ...organized, markdown: 'Expires soon.' })(body, embedding)
+  }
+  await drain(worker, 4, flagged)
   assert.deepEqual(states, ['done'])
   assert.equal(f.settled, 1)
   assert.equal(f.state.notes[0].v, 1)
@@ -1084,10 +1089,25 @@ test('Flagged organization finishes once and only retries after explicit disappr
   assert.equal(jobs.length, 1)
   assert.notEqual(jobs[0].key, job(s, 'organize', [source]).key)
   const payload = jobs[0].payload as AIJob
-  assert.deepEqual(payload.repair, { reason: 'number', conservative: true })
+  assert.deepEqual(payload, task)
   assert(await f.store.commit(2, retry))
-  await processAI(f.store, payload, provider(organized))
+  await processAI(f.store, payload, flagged)
   assert.equal(f.settled, 2)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], requests[0])
+  const [replacement] = f.state.organizationReviews!
+  assert.notEqual(replacement.id, review.id)
+  assert.deepEqual(replacement.flags, ['number'])
+  assert.deepEqual(f.state.notes[0], source)
+  assert.equal(f.work.length, 0)
+
+  const nextJobs: Work[] = []
+  const again = decideOrganization(f.state, replacement.id, 'retry', nextJobs)!
+  assert.notEqual(nextJobs[0].key, jobs[0].key)
+  assert(await f.store.commit(4, again))
+  await processAI(f.store, nextJobs[0].payload as AIJob, provider(organized))
+  assert.equal(f.settled, 3)
+  assert.equal(f.state.organizationReviews?.length, 0)
   assert.equal(f.state.notes[0].v, 2)
   assert.equal(f.state.notes[0].title, organized.title)
 })

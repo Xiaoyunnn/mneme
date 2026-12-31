@@ -455,11 +455,7 @@ export function decideOrganization(s: State, id: string, decision: 'approve' | '
   if (decision === 'approve') return saveOrganization(s, n, review, work)
 
   const retry = job(s, 'organize', [n], false, review.id)
-  retry.payload = {
-    ...(retry.payload as AIJob),
-    notifyCapture: review.notifyCapture,
-    repair: { reason: review.flags[0], conservative: true },
-  }
+  if (review.notifyCapture) retry.payload = { ...(retry.payload as AIJob), notifyCapture: true }
   work.push(retry)
   return { ...s, organizationReviews: s.organizationReviews!.filter((item) => item.id !== id) }
 }
@@ -603,7 +599,6 @@ function typeEvidence(n: Note) {
 export type AIJob = {
   manualRetry?: string
   organizationKey?: string
-  repair?: { reason: OrganizationReview['flags'][number]; conservative: boolean }
   cursor?: IndexCursor
   digest?: Digest
   notifyCapture?: boolean
@@ -724,8 +719,7 @@ export async function processAI(
       base = { s: latest, rev: revision }
     }
     const send = meter(store, s, rev, provider, { organization, ...retry })
-    const input = p.repair ? { ...request.input, repair: p.repair } : request.input
-    const out = await send('organize', input, organized)
+    const out = await send('organize', request.input, organized)
     // Retry only the version-checked save. Never rerun the model or carry
     // follow-up jobs from a rejected write into a newer library snapshot.
     for (let attempt = 0; attempt < 3; attempt++) {
