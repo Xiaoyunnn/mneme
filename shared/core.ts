@@ -142,6 +142,8 @@ const permissionKeys = settings
 export type Settings = z.infer<typeof settings>
 export type Capture = z.infer<typeof capture>
 export const telegramAppendSource = 'Telegram · append'
+const telegramPart = z.object({ id, at: num, raw: str, forwarded: flag, update: num })
+export type TelegramPart = z.infer<typeof telegramPart>
 const capture = z.object({
   id,
   raw: str,
@@ -190,11 +192,18 @@ export type OrganizationReview = z.infer<typeof organizationReview>
 const pendingAppend = z.object({
   id,
   raw: str,
+  parts: telegramPart.array().optional(),
   at: num,
   targets: z.object({ id, v: num }).array(),
 })
 export type PendingAppend = z.infer<typeof pendingAppend>
 export const schema = z.object({
+  telegramBatch: z.object({
+    token: id,
+    until: num,
+    epoch: num,
+    parts: telegramPart.array().min(1),
+  }).optional(),
   pendingAppends: pendingAppend.array().optional(),
   organizationReviews: organizationReview.array().optional(),
   notes: noteSchema.array(),
@@ -256,6 +265,7 @@ export const operation = z.discriminatedUnion('op', [
       data: draftSchema,
       source: str.max(700).optional(),
       raw: str.optional(),
+      telegramParts: telegramPart.array().optional(),
       created: num.optional(),
       capture: id.optional(),
       derivedFrom: z.object({ id, v: num }).optional(),
@@ -337,7 +347,9 @@ function byId<T extends { id: string }>(items: T[]) {
   for (const item of items) if (!index.has(item.id)) index.set(item.id, item)
   return index
 }
-const standaloneCapture = (x: Capture) => x.source === 'Obsidian' || x.source === telegramAppendSource
+const standaloneCapture = (x: Capture) =>
+  x.source === 'Obsidian' || x.source === telegramAppendSource ||
+  x.source === 'Telegram · continuation' || x.source === 'Telegram · forwarded continuation'
 // Build indexes for one read or validation pass only. Permissions and
 // capture availability can change even when a note version stays the same.
 export function evidenceIndex(s: State) {
@@ -612,6 +624,7 @@ export function apply(
   switch (a.op) {
     case 'save': {
       check((n?.v ?? 0) === a.v)
+      check(!a.telegramParts || author === 'Telegram')
       // A derived article shares the original evidence. Never record generated text as a capture.
       const source = a.derivedFrom && note(s, a.derivedFrom.id)
       if (a.derivedFrom) {
@@ -648,6 +661,17 @@ export function apply(
           language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
           files: append ? [] : a.data.files,
         })
+        for (const part of a.telegramParts ?? []) {
+          captures.push(part.id)
+          s.captures.push({
+            id: part.id,
+            raw: part.raw,
+            at: part.at,
+            language: /\p{Script=Han}/u.test(part.raw) ? 'zh' : 'en',
+            source: part.forwarded ? 'Telegram · forwarded continuation' : 'Telegram · continuation',
+            files: [],
+          })
+        }
       }
       if (n) revise(n, a.data, author, now, captures)
       else {

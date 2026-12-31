@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { readFileSync, readdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { receive, daily } from '../server/telegram'
+import { receive, daily, finishTelegramBatch } from '../server/telegram'
 import type { Work } from '../server/db'
 import { prepare } from '../scripts/initial-import'
 import { pack } from '../shared/portable'
@@ -175,8 +175,12 @@ grant select,insert on storage.objects to authenticated;`)
   assert(await save(first, 1, work))
   assert(await save(receive(first, update, work, 'fixture'), 2, work))
   const read = async () => schema.parse((await a.query('select body from vault')).rows[0].body)
-  assert.equal((await read()).captures.length, 16)
-  const session = dispatch(first, { op: 'start', id: uid(), extra: false })
+  const pending = await read()
+  assert.equal(pending.captures.length, s.captures.length)
+  assert.deepEqual(pending.telegramBatch?.parts.map((part) => part.raw), ['日线成交量'])
+  const captured = finishTelegramBatch(pending, [], pending.telegramBatch!.token)
+  assert.equal(captured.captures.length, s.captures.length + 1)
+  const session = dispatch(captured, { op: 'start', id: uid(), extra: false })
   const tasks = daily(session, Date.parse('2026-12-28T00:00Z'))
   assert(await save(session, 2, tasks))
   const graded = dispatch(session, {
@@ -258,18 +262,19 @@ grant select,insert on storage.objects to authenticated;`)
   assert.equal(done.last_step, 'Finished')
   assert.equal(done.error, null)
   const backup = await read()
+  const indexed = backup.notes.find(n => n.id === s.notes[0].id)!
   const hidden = dispatch(backup, {
     op: 'save',
-    id: backup.notes[1].id,
+    id: indexed.id,
     v: 1,
-    data: { ...backup.notes[1], allow: false },
+    data: { ...indexed, allow: false },
   })
   await a.query(
     "insert into jobs(owner,key,kind,payload) values ($1,'scan','extract',$2),($1,'digest','ai',$3)",
     [
       o,
-      { id: backup.notes[1].id, pages: { 1: 'synthetic' } },
-      { ids: [backup.notes[1].id], digest: { parts: ['synthetic'] } },
+      { id: indexed.id, pages: { 1: 'synthetic' } },
+      { ids: [indexed.id], digest: { parts: ['synthetic'] } },
     ],
   )
   assert(await save(hidden, 4, []))

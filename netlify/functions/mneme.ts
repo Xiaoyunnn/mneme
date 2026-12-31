@@ -86,6 +86,7 @@ export default async function handler(req: Request) {
       delete next.prefs.notifyCapture
       delete next.prompt
       delete next.pendingAppends
+      delete next.telegramBatch
       delete next.organizationReviews
       next.epoch = s.epoch + 1
       if (!(await store.commit(rev, next))) return json({ error: 'Conflict' }, 409)

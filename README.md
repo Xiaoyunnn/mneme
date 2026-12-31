@@ -62,11 +62,13 @@ Go to **Settings → Library maintenance → Clean up broken links** after synci
 
 Enable **Settings → Review & Telegram → Telegram access** and use the owner's private chat with the [configured bot](DEPLOYMENT.md#telegram-and-scheduled-work). Send a command as a new message. A direct reply to the current review question counts as an answer, even if you type a command.
 
+Mneme waits **5 seconds after the latest text** before saving a capture. Consecutive texts in that window become one note, joined by line breaks, with one original capture per message. Automatic organization runs once for the combined note when enabled. Start a new message with `/save` or `/append` to begin a separate entry immediately. Other commands, attachments, button taps and review answers close the current batch and are handled separately.
+
 | Message | What Mneme does |
 | --- | --- |
 | `/help` | Lists commands and supported files. Works with AI and daily delivery off. |
 | `/save Read about spaced repetition` | Saves the text after the command. Plain text, links and supported attachments also save automatically. |
-| `/append Lowest price records` | Put the entries on the following lines of the same message. Adds a dated entry to an existing note by title or alias without AI. |
+| `/append Lowest price records` | Put entries on the next line or send them within 5 seconds. Adds one dated entry to an existing note by title or alias without AI. |
 | `/ask What did I learn about memory?` | Searches eligible notes. Returns matching passages and can generate a cited answer when AI and Ask are enabled. |
 | `/review` | Starts or resumes a review. Reply to the question or tap **Show answer**, then rate your recall. |
 | `/random` | Shows a random eligible note with a link to open it. |

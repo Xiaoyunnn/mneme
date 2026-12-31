@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { config as clock } from '../netlify/functions/clock'
 import assert from 'node:assert/strict'
-import { daily, receive, callback, valid, deliver } from '../server/telegram'
+import { daily, finishTelegramBatch, receive, callback, valid, deliver } from '../server/telegram'
 import { seed } from '../shared/seed'
 import {
   type Note,
@@ -132,7 +132,8 @@ test('private webhook, unrelated replies, stable operation key and private notes
   const s = empty()
   s.prefs.telegram = true
   const work: Work[] = []
-  const next = receive(s, u, work, 'bot')
+  const batch = receive(s, u, work, 'bot')
+  const next = finishTelegramBatch(batch, [], batch.telegramBatch!.token)
   receive(s, u, work, 'bot')
   assert.equal(work[0].key, work[1].key)
   assert.equal(next.captures.length, 1)

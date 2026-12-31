@@ -7,7 +7,7 @@ import { type StoredAsset, note } from '../shared/core'
 import { wake } from './wake'
 import { processAI, type AIJob } from './ai'
 import type { Provider } from './meter'
-import { telegram, daily, type Payload } from './telegram'
+import { telegram, daily, waitForTelegramBatch, type Payload } from './telegram'
 
 type ClaimedJob = { key: string; claim_id: string; tries: number } & (
   | { kind: 'ai'; payload: AIJob }
@@ -53,6 +53,8 @@ export async function drain(store: Store, limit: number = indexConcurrency, prov
                   : undefined
             return { payload: progress, status: 'ready', step }
           }
+        } else if (item.kind === 'telegram' && item.payload.batchUntil !== undefined) {
+          await waitForTelegramBatch(store, item.payload.id, item.payload.batchUntil)
         } else if (item.kind === 'cleanup') {
           const retained = new Set(assets((await store.read()).s).map((x: StoredAsset) => x.id))
           const paths = item.payload

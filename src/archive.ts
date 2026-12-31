@@ -54,6 +54,7 @@ export async function restoreVault(contents: string, zip: File) {
   const next = schema.parse(json.state)
   delete next.organizationReviews
   delete next.pendingAppends
+  delete next.telegramBatch
   delete next.prefs.webExtract
   delete next.prefs.notifyCapture
   let size = 0

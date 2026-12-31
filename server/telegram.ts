@@ -51,7 +51,61 @@ export function valid(u: Update, secret: string) {
     String(from?.id) === env.TELEGRAM_ALLOWED_USER_ID
   )
 }
-export function receive(s: State, u: Update, work: Work[], bot: string) {
+const batchDelay = 5000
+const batchCommand = /^\/(save|append)(?:@\w+)?(?:\s|$)/
+
+// Only the timer for the latest part can finish the batch. The edit, confirmation
+// and any processing jobs are committed together, including on worker redelivery.
+export function finishTelegramBatch(s: State, work: Work[], token: string) {
+  const batch = s.telegramBatch
+  if (!batch || batch.token !== token) return s
+  const next = { ...s }
+  delete next.telegramBatch
+  const [first, ...rest] = batch.parts
+  const raw = batch.parts.map((part) => part.raw).join('\n')
+  const receipt: Payload = { id: first.id, cmd: 'saved', text: '', epoch: batch.epoch }
+  const current = s.prefs.telegram && batch.epoch === s.epoch
+  // Only the incoming tg: key should deduplicate a webhook commit. A timer may
+  // race a new command to close this batch, in which case the loser must rebase.
+  if (s.prefs.telegram) work.push({ key: 'batch:' + uid(), kind: 'telegram', payload: receipt })
+  if (batchCommand.exec(first.raw)?.[1] === 'append') {
+    receipt.cmd = 'append'
+    if (!current) {
+      receipt.append = { status: 'stale' }
+      return next
+    }
+    const [updated, append] = startAppend(next, first.id, raw, first.at, batch.parts)
+    receipt.append = append
+    return updated
+  }
+  const data = draft(raw.replace(/^\/save(?:@\w+)?(?:\s+|$)/, ''))
+  data.tags = [...new Set(data.tags.filter((tag) => tag.length <= 300))].slice(0, 200)
+  const saved = change(
+    next,
+    {
+      op: 'save',
+      id: first.id,
+      v: 0,
+      data,
+      raw: first.raw,
+      created: first.at,
+      telegramParts: rest,
+      source: first.forwarded ? 'Telegram · forwarded' : 'Telegram',
+    },
+    first.id,
+    'Telegram',
+  )
+  if (current) receipt.processing = planCapture(saved, note(saved, first.id)!, work, true)
+  return saved
+}
+
+export async function waitForTelegramBatch(store: Store, token: string, until: number) {
+  const delay = until - Date.now()
+  if (delay > 0) await new Promise((done) => setTimeout(done, delay))
+  await store.mutate((s, work) => finishTelegramBatch(s, work, token))
+}
+
+export function receive(s: State, u: Update, work: Work[], bot: string, now = Date.now()) {
   if (!s.prefs.telegram) throw Error('Telegram disabled')
   const m = u.message,
     content = m?.text || m?.caption || '',
@@ -68,6 +122,37 @@ export function receive(s: State, u: Update, work: Work[], bot: string) {
     s.prompt.session === s.session?.id &&
     s.prompt.card === current(s)?.id
   const button = u.callback_query?.data
+  const batch = s.telegramBatch
+  const text = !answer && (!cmd || cmd === 'save' || cmd === 'append') && m?.text
+  if (batch?.parts.some((part) => part.update === u.update_id)) return s
+  const overLimit =
+    batch &&
+    text &&
+    batch.parts.reduce((length, part) => length + part.raw.length + 1, text.length) > 200000
+  if (batch && (!text || now >= batch.until || batch.epoch !== s.epoch || overLimit))
+    s = finishTelegramBatch(s, work, batch.token)
+  if (text && m) {
+    const part = {
+      id,
+      raw: text,
+      at: m.date * 1000,
+      forwarded: !!m.forward_origin,
+      update: u.update_id,
+    }
+    const previous = s.telegramBatch
+    const parts = [...(previous?.parts ?? []), part].sort((a, b) => a.update - b.update)
+    // Concurrent webhooks can arrive out of order. Split at the command in
+    // Telegram order so a late /append still owns its continuation.
+    const boundary = parts.findIndex((p, i) => i > 0 && batchCommand.test(p.raw))
+    if (previous && boundary > 0) {
+      const older = { ...previous, parts: parts.splice(0, boundary) }
+      s = finishTelegramBatch({ ...s, telegramBatch: older }, work, older.token)
+    }
+    const until = now + batchDelay
+    const payload: Payload = { id, cmd: 'batch', text: '', epoch: s.epoch, batchUntil: until }
+    work.push({ key, kind: 'telegram', payload })
+    return { ...s, telegramBatch: { token: id, until, parts, epoch: s.epoch } }
+  }
   if ((!answer && cmd === 'append') || button?.startsWith('append:')) {
     const [next, append] = button
       ? chooseAppend(s, button)
@@ -76,7 +161,8 @@ export function receive(s: State, u: Update, work: Work[], bot: string) {
     work.push({ key, kind: 'telegram', payload })
     return next
   }
-  const capture = m && (!m.document || mime) && !answer && (!cmd || cmd === 'save') && (content || file)
+  const capture =
+    m && (!m.document || mime) && !answer && (!cmd || cmd === 'save') && (content || file)
   const payload: Payload = {
     id,
     cmd: answer ? 'answer' : capture ? 'saved' : cmd || 'help',
@@ -116,6 +202,7 @@ export function daily(s: State, now: number, tz: string = zone): Work[] {
     : []
 }
 export type Payload = {
+  batchUntil?: number
   append?: AppendReceipt
   id: string
   cmd: string
@@ -159,7 +246,8 @@ export async function deliver(
   checkpoint?: Checkpoint,
 ) {
   let { s, rev } = await store.read()
-  if (!s.prefs.telegram || (p.date && (!s.prefs.delivery || p.date !== day(Date.now(), zone)))) return
+  if (!s.prefs.telegram || (p.date && (!s.prefs.delivery || p.date !== day(Date.now(), zone))))
+    return
   async function say(text: string, buttons?: InlineKeyboard) {
     await checkpoint?.('Prepared Telegram message')
     const latest = await store.read()
@@ -242,7 +330,9 @@ export async function deliver(
         .upload(store.o + '/' + file.id, bytes, { contentType: file.mime, upsert: false })
       if (error) {
         // Retry after a lost commit response without replacing the original bytes.
-        const { data } = await store.db.storage.from('attachments').download(store.o + '/' + file.id)
+        const { data } = await store.db.storage
+          .from('attachments')
+          .download(store.o + '/' + file.id)
         if (!data || !bytes.equals(Buffer.from(await data.arrayBuffer())))
           throw Error('Storage unavailable')
       }
@@ -345,7 +435,7 @@ export async function deliver(
   if (!p.callback && p.cmd && !['review', 'answer'].includes(p.cmd))
     return say(
       [
-        'Send text, a link or a photo to save it automatically. PNG, JPEG, WebP and PDF files up to 4 MB are also supported.',
+        'Send text, a link or a photo to save it automatically. Consecutive texts are grouped until 5 seconds of silence. Use /save or /append to start a separate entry. PNG, JPEG, WebP and PDF files up to 4 MB are also supported.',
         '',
         '/save <text> — Save the text as a new note.',
         '/append <title or alias> — Add a dated entry without AI. Put the text on the next line.',

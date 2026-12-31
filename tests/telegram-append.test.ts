@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { allowed, dispatch, draft, empty, schema, uid, type State } from '../shared/core'
 import { type Store, type Work } from '../server/db'
-import { deliver, receive, type Payload } from '../server/telegram'
+import { deliver, finishTelegramBatch, receive, type Payload } from '../server/telegram'
 
 const at = Date.parse('2026-12-30T16:15:00Z')
 const raw = '/append@mneme_bot Prices\n- 牛奶 2L — $4.50\n- Eggs 30pcs — $6.90'
@@ -33,10 +33,16 @@ function send(s: State, text: string, callback?: string) {
     ...(callback ? { callback_query: { data: callback } } : { message: { text, date: at / 1000 } }),
   } as unknown as Parameters<typeof receive>[1]
   const work: Work[] = []
-  const next = receive(s, u, work, 'test')
+  let next = receive(s, u, work, 'test')
   assert.equal(work.length, 1)
   assert.equal(work[0].kind, 'telegram')
   assert.equal(work[0].key, 'tg:test:' + update)
+  if (!callback) {
+    const timer = work.pop()!.payload as Payload
+    assert.equal(timer.cmd, 'batch')
+    next = finishTelegramBatch(next, work, timer.id)
+    assert.equal(work.length, 1)
+  }
   const payload = work[0].payload as Payload
   assert.equal(payload.text, '')
   return { next: schema.parse(next), payload }

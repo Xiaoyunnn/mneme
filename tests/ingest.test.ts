@@ -25,7 +25,7 @@ import { meter, type Provider, routes, vector } from '../server/meter'
 import { EmbeddingConflict, IndexTargetChanged, jobError } from '../server/job-errors'
 import { drain } from '../server/jobs'
 import { hash, job, type Store, type Work } from '../server/db'
-import { deliver, receive, type Payload } from '../server/telegram'
+import { deliver, finishTelegramBatch, receive, type Payload } from '../server/telegram'
 
 Object.assign(process.env, {
   AI_ENABLED: 'true',
@@ -307,7 +307,9 @@ test('Telegram confirms Inbox saves without AI or completion notices and links t
     const update = { update_id: 1, message: { date: 123, text } } as unknown as Parameters<
       typeof receive
     >[1]
-    const f = fixture(receive(s, update, work, 'bot'))
+    const pending = receive(s, update, work, 'bot')
+    const timer = work.pop()!.payload as Payload
+    const f = fixture(finishTelegramBatch(pending, work, timer.id))
     const replies: string[] = []
     const api = {
       sendMessage: async (_chat: string, message: string, options: unknown) => {

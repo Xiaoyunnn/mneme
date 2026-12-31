@@ -10,6 +10,7 @@ import {
   type Note,
   type PendingAppend,
   type State,
+  type TelegramPart,
 } from '../shared/core'
 import { change, zone } from './db'
 
@@ -54,7 +55,8 @@ function save(s: State, pending: PendingAppend, n: Note, text: string): Result {
       v: n.v,
       data: { ...n, body },
       source: telegramAppendSource,
-      raw: pending.raw,
+      raw: pending.parts?.[0].raw ?? pending.raw,
+      telegramParts: pending.parts?.slice(1),
       created: pending.at,
     },
     pending.id,
@@ -65,14 +67,20 @@ function save(s: State, pending: PendingAppend, n: Note, text: string): Result {
 
 // Both the edit and its Telegram receipt commit under the incoming update key.
 // Only an ambiguous request needs to retain its text until a button is chosen.
-export function startAppend(s: State, id: string, raw: string, at: number): Result {
+export function startAppend(
+  s: State,
+  id: string,
+  raw: string,
+  at: number,
+  parts?: TelegramPart[],
+): Result {
   const input = parse(raw)
   if (!input) return [s, { status: 'invalid' }]
   const index = evidenceIndex(s)
   const notes = s.notes.filter((n) => matches(n, input.name) && allowed(s, n, index))
   if (!notes.length) return [s, { status: 'missing' }]
   if (notes.length > 99) return [s, { status: 'many' }]
-  const pending = { id, raw, at, targets: notes.map(({ id, v }) => ({ id, v })) }
+  const pending = { id, raw, at, parts, targets: notes.map(({ id, v }) => ({ id, v })) }
   if (notes.length === 1) return save(s, pending, notes[0], input.text)
   return [
     { ...s, pendingAppends: [...(s.pendingAppends ?? []), pending] },
@@ -118,5 +126,8 @@ export function appendReply(
     keyboard.text(label, prefix + i).row()
   }
   keyboard.text('Cancel', prefix + 'cancel')
-  return ['Choose a note for this entry.\n\n' + pending.raw.split('\n', 1)[0].slice(0, 240), keyboard]
+  return [
+    'Choose a note for this entry.\n\n' + pending.raw.split('\n', 1)[0].slice(0, 240),
+    keyboard,
+  ]
 }
