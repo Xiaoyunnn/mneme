@@ -513,21 +513,22 @@ test('a confirmed note deletion removes the note and cards without a Trash copy'
   await p.goto('/')
   await expect(p.getByText('3 cards ready')).toBeVisible()
 })
-test('Trusted device checkbox aligns with the first line of its label', async ({ page: p }: PageFixture) => {
-  await p.goto('/settings')
-  const checkbox = p.getByRole('checkbox', { name: /Trusted device/ })
-  for (const width of [1440, 320]) {
-    await p.setViewportSize({ width, height: 844 })
-    const label = p.locator('label').filter({ has: checkbox })
-    expect((await checkbox.boundingBox())!.y).toBe((await label.boundingBox())!.y + 2)
-  }
-})
-test('Daily cards and Delivery time share a row and save independently', async ({ page: p }: PageFixture) => {
+async function saveSettings(p: Page) {
+  const save = p.getByRole('button', { name: 'Save changes' })
+  await expect(save).toHaveCSS('background-color', 'rgb(19, 88, 82)')
+  await save.click()
+  await expect(p.getByText('Settings saved', { exact: true })).toBeVisible()
+  await expect(save).toBeDisabled()
+}
+
+test('Review and budget fields share paired rows and save together', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const cards = p.getByLabel('Daily cards')
   const time = p.getByLabel('Delivery time')
   await expect(cards).toBeVisible()
   const nextField = p.getByLabel('Question language', { exact: false })
+  const monthly = p.getByLabel('Monthly USD')
+  const daily = p.getByLabel('Daily USD')
   for (const width of [1440, 440, 390, 320]) {
     await p.setViewportSize({ width, height: 844 })
     const left = (await cards.boundingBox())!
@@ -539,17 +540,27 @@ test('Daily cards and Delivery time share a row and save independently', async (
     expect(left.x + left.width).toBeLessThan(right.x)
     expect(right.x + right.width).toBeCloseTo(full.x + full.width, 0)
     expect(right.x + right.width).toBeLessThan(width)
+    const month = (await monthly.boundingBox())!
+    const day = (await daily.boundingBox())!
+    expect(month.y).toBe(day.y)
+    expect(month.x).toBe(left.x)
+    expect(day.x).toBe(right.x)
+    expect(day.width).toBeCloseTo(right.width, 0)
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   await cards.fill('7')
   await cards.blur()
   await time.fill('09:30')
-  await time.blur()
+  await monthly.fill('7.25')
+  await daily.fill('0.35')
+  await saveSettings(p)
   await p.reload()
+  await expect(monthly).toHaveValue('7.25')
+  await expect(daily).toHaveValue('0.35')
   await expect(cards).toHaveValue('7')
   await expect(time).toHaveValue('09:30')
 })
-test('Source ingestion is opt-in and persists each preference independently', async ({ page: p }: PageFixture) => {
+test('Source ingestion remains opt-in after saving selected preferences', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const labels = [
     'Extract public website articles',
@@ -566,21 +577,27 @@ test('Source ingestion is opt-in and persists each preference independently', as
     await field(label).click()
     await expect(field(label)).toBeChecked()
   }
+  await saveSettings(p)
   await p.reload()
   for (const label of labels.slice(0, 2)) await expect(field(label)).toBeChecked()
   for (const label of [...labels.slice(2), 'Enable AI', 'Telegram access']) await expect(field(label)).not.toBeChecked()
   await p.setViewportSize({ width: 320, height: 844 })
   expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
-test('Settings saves exclusions on blur and keeps preferences independent', async ({ page: p }: PageFixture) => {
+test('Settings saves exclusions and Telegram access only on explicit save', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const excluded = p.getByLabel('Excluded collections')
   const telegram = p.getByRole('checkbox', { name: 'Telegram access' })
   const delivery = p.getByRole('checkbox', { name: 'Daily delivery' })
   await excluded.fill(' Trading, , 研究 ,')
-  // A single click commits the focused text field and changes the checkbox.
   await telegram.click()
-  await expect(telegram).toBeChecked()
+  await expect(p.getByText('Unsaved changes')).toBeVisible()
+  await p.reload()
+  await expect(excluded).toHaveValue('')
+  await expect(telegram).not.toBeChecked()
+  await telegram.click()
+  await excluded.fill(' Trading, , 研究 ,')
+  await saveSettings(p)
   await p.reload()
   await expect(excluded).toHaveValue('Trading, 研究')
   await expect(telegram).toBeChecked()
@@ -611,9 +628,9 @@ test('Settings actions stay compact with paired exports and mirror controls', as
     await p.setViewportSize({ width, height: 844 })
     await p.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light' })
     await p.mouse.move(0, 0)
-    for (const button of await settings.locator('button').all()) {
+    for (const button of await settings.locator('button:not(.suggestions *)').all()) {
       const name = (await button.textContent())?.trim() ?? ''
-      const soft = name === 'Refresh' || name.endsWith('Sync now')
+      const soft = name === 'Refresh' || name === 'Test delivery' || name.endsWith('Sync now')
       const background =
         name === 'Sign out' || (await button.getAttribute('aria-label')) === 'Delete failed job'
           ? 'rgb(136, 41, 27)'
@@ -626,6 +643,12 @@ test('Settings actions stay compact with paired exports and mirror controls', as
       expect(box!.height).toBeLessThanOrEqual(paired && width <= 390 ? 54 : 38)
       expect(box!.width).toBeLessThan(260)
     }
+    const heading = (await settings.getByRole('heading', { name: 'Review & Telegram' }).boundingBox())!
+    const delivery = (await settings.getByRole('button', { name: 'Test delivery' }).boundingBox())!
+    expect(heading.height).toBeLessThan(delivery.height)
+    expect(heading.y + heading.height / 2).toBeCloseTo(delivery.y + delivery.height / 2, 0)
+    expect(heading.x + heading.width).toBeLessThan(delivery.x)
+    expect(delivery.x + delivery.width).toBeLessThanOrEqual(width)
     const section = (await settings.locator('#import').boundingBox())!
     for (const [left, right] of pairs) {
       const row = (await settings.locator('.backup-actions').filter({ hasText: left }).boundingBox())!
@@ -663,6 +686,36 @@ test('capture, search, manual card and export', async ({ page: p }: PageFixture)
   const file = await waiting
   expect(file.suggestedFilename()).toBe('Mneme.json')
 })
+test('Review options center actions and completion summarizes ratings before extra practice', async ({
+  page: p,
+}: PageFixture) => {
+  await p.getByText('Start review').click()
+  await p.getByRole('button', { name: 'Options' }).click()
+  const options = p.getByRole('dialog', { name: 'Review options' })
+  for (const action of [
+    options.getByRole('link', { name: 'Settings' }),
+    options.getByRole('button', { name: 'Suspend card' }),
+  ]) {
+    await expect(action).toHaveCSS('justify-content', 'center')
+    await expect(action).toHaveCSS('text-align', 'center')
+  }
+  await options.getByRole('button', { name: 'Close' }).click()
+  await p.getByText('Show answer').click()
+  await p.getByRole('button', { name: /^Good/ }).click()
+  for (let i = 0; i < 4; i++) await p.getByText('Skip for now').click()
+  const complete = p.getByRole('region', { name: 'Review complete' })
+  await expect(complete).toContainText('You reviewed 1 of 5 cards.')
+  for (const width of [1280, 390, 320]) {
+    await p.setViewportSize({ width, height: 800 })
+    await p.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light' })
+    await expect(complete.getByRole('link', { name: 'Back to Today' })).toBeInViewport()
+    await expect(complete.getByRole('button', { name: 'Extra practice' })).toBeInViewport()
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await complete.getByRole('button', { name: 'Extra practice' }).click()
+  await expect(p.getByText('Show answer')).toBeVisible()
+})
+
 test('completed review returns to Today with a shortcut to Library', async ({ page: p }: PageFixture) => {
   await p.getByText('Start review').click()
   await p.getByText('Show answer').click()
@@ -900,6 +953,8 @@ test('a new note requires both fields and closing discards the draft on mobile',
   await body.fill(' \n　')
   await expect(save).toBeDisabled()
   await title.fill('   ')
+  await expect(title).toHaveAttribute('placeholder', /title/)
+  await expect(body).toHaveAttribute('placeholder', /Markdown/)
   await body.fill('Some text')
   await expect(save).toBeDisabled()
   await title.press('Enter')
@@ -1033,6 +1088,64 @@ test('Obsidian preview, duplicate import, image and aliases', async ({ page: p }
   await expect(p.locator('.prose img')).toHaveAttribute('src', imageUrl!)
 })
 
+test('Demo source preservation compares units and simulates both decisions locally', async ({
+  page: p,
+}: PageFixture) => {
+  const requests: string[] = []
+  p.on('request', (request) => {
+    if (request.url().includes('/api/mneme')) requests.push(request.url())
+  })
+  await p.goto('/settings')
+  const language = p.getByLabel('Question language')
+  await expect(language).toHaveAttribute('placeholder', /English/)
+  await expect(p.getByLabel('Excluded collections')).toHaveAttribute('placeholder', /Personal/)
+  await language.fill('中文')
+  const heading = 'Organization drafts awaiting review'
+  const panel = p.getByRole('region', { name: heading })
+  await expect(panel.locator('header').getByRole('heading', { name: heading })).toBeVisible()
+  await expect(p.getByRole('heading', { name: heading })).toHaveCount(1)
+  await expect(p.getByRole('heading', { name: 'Review organization' })).toHaveCount(0)
+  await expect(p).toHaveURL(/\/settings$/)
+  await expect(panel).toContainText('A number or unit may have changed.')
+  await expect(panel).toContainText('1 of 2')
+  const shown = panel.locator('blockquote').first()
+  await expect(shown).toContainText('60 minutes')
+  await panel.getByText('Compare with original capture').click()
+  await expect(panel.locator('details blockquote')).toBeVisible()
+  await expect(panel.locator('details blockquote')).toContainText('60 seconds')
+  const next = panel.getByRole('button', { name: 'Next version' })
+  await next.click()
+  await expect(shown).toContainText('60 seconds')
+  await expect(panel.locator('details blockquote')).toBeHidden()
+  await next.press('ArrowLeft')
+  await expect(shown).toContainText('60 minutes')
+  await panel.getByRole('button', { name: 'Approve organization' }).click()
+  await expect(p.locator('.organization-review')).toContainText('60 minutes')
+  await p.getByText('Reset comparison').click()
+  await p.setViewportSize({ width: 320, height: 800 })
+  await panel.dispatchEvent('touchstart', { touches: [{ identifier: 0, clientX: 180, clientY: 250 }] })
+  await panel.dispatchEvent('touchend', {
+    changedTouches: [{ identifier: 0, clientX: 60, clientY: 255 }],
+  })
+  await expect(shown).toContainText('60 seconds')
+  await panel.getByText('Compare with AI organization').click()
+  await expect(panel.locator('details blockquote')).toContainText('60 minutes')
+  expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  const retry = panel.getByRole('button', { name: 'Disapprove and retry' })
+  await expect(retry).toHaveCSS('background-color', 'rgb(136, 41, 27)')
+  await expect(retry).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await retry.click()
+  await expect(p.locator('.organization-review')).toContainText('60 seconds')
+  await expect(p.getByText('Reset comparison')).toBeVisible()
+  await expect(language).toHaveValue('中文')
+  await expect(p).toHaveURL(/\/settings$/)
+  await p.goto('/demo/organization')
+  await expect(p).toHaveURL(/\/settings#organization$/)
+  await expect(panel).toBeInViewport()
+  await expect(shown).toContainText('60 minutes')
+  expect(requests).toEqual([])
+})
+
 test('Demo AI usage separates jobs from filterable activity on mobile', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const usage = p.getByRole('region', { name: 'AI usage' })
@@ -1042,6 +1155,11 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   await expect(holds).toContainText('sample-organization-0')
   await expect(holds).toContainText('$0.012 reserved')
   await expect(holds).not.toContainText('Scanned PDF reading')
+  await holds.getByRole('button', { name: 'Resolve reservation' }).click()
+  await holds.getByLabel('Verified provider outcome').selectOption('unbilled')
+  await holds.getByRole('button', { name: 'Confirm resolution' }).click()
+  await expect(holds).toHaveCount(0)
+  await expect(usage).toContainText('$0.02 reserved')
   const refreshed = usage.locator('header time')
   await expect(refreshed).toHaveText('Last refreshed 10:24:00')
   await expect(usage).toContainText('Indexed 7 of 12 passages')
@@ -1073,8 +1191,19 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   const budget = usage.locator('.usage-budget')
   await expect(budget).toHaveCount(2)
   const before = await budget.allTextContents()
-  await usage.getByLabel('Feature', { exact: true }).selectOption('ask')
+  const costs = usage.getByText('Cost by feature and model', { exact: true })
   const table = usage.getByRole('table', { name: 'Cost by feature and model' })
+  await expect(usage.locator('.usage-costs')).toBeHidden()
+  await costs.click()
+  await expect(table).toBeVisible()
+  await expect(table).not.toContainText('Scanned PDF reading')
+  await expect(table).not.toContainText('Generate cards')
+  const feature = usage.getByLabel('Feature', { exact: true })
+  await feature.selectOption('ocr')
+  await expect(costs).toHaveCount(0)
+  await expect(usage.locator('.usage-stats')).toContainText('Attempts1')
+  await feature.selectOption('ask')
+  await costs.click()
   await expect(usage.locator('.usage-costs')).toHaveCSS('border-radius', '12px')
   await expect(usage.locator('.usage-costs')).toHaveCSS('overflow', 'hidden')
   await expect(table.getByRole('columnheader')).toHaveText(['Feature', 'Model', 'Cost (USD)'])
@@ -1210,6 +1339,7 @@ test('Organize with AI follows Edit note in the note menu', async ({ page: p }: 
   const organize = p.getByLabel('Organize new captures', { exact: true })
   await organize.click()
   await expect(organize).toBeChecked()
+  await saveSettings(p)
   await p.getByRole('link', { name: 'Library', exact: true }).filter({ visible: true }).click()
   await p.locator('.list strong').first().click()
   await p.getByLabel('More', { exact: true }).click()

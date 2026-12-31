@@ -1,5 +1,5 @@
 import type { Usage } from './usage'
-import type { Row } from '../shared/usage'
+import type { Row, Resolution } from '../shared/usage'
 
 // Synthetic ledger for the loopback demo. No account, network or persistent writes.
 export function sampleUsage(): Usage {
@@ -111,4 +111,16 @@ export function sampleUsage(): Usage {
       },
     ],
   }
+}
+
+export function simulateResolution(usage: Usage, result: Resolution): Usage {
+  const { input, cached, output, key, outcome } = result
+  const rows = usage.rows.map(row => {
+    if (row.reservation !== key) return row
+    const price = usage.prices.find(p => p.version === row.version)!
+    const spent = (input - cached) * price.input + cached * price.cached + output * price.output
+    const status = outcome === 'settled' ? 'settled' : 'failed'
+    return { ...row, reservation: undefined, status, held: 0, spent, input, cached, output }
+  })
+  return { ...usage, rows }
 }

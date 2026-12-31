@@ -42,7 +42,7 @@ export function Select({
   )
 }
 
-function parseList(text: string) {
+export function parseList(text: string) {
   return text
     .split(',')
     .map((item: string) => item.trim())
@@ -52,11 +52,13 @@ function parseList(text: string) {
 export function CommaListField({
   label,
   values,
+  placeholder,
   onChange,
   onBlur,
 }: {
   label: string
   values: string[]
+  placeholder: string
   onChange?: (values: string[]) => void
   onBlur?: (values: string[]) => void
 }) {
@@ -64,6 +66,7 @@ export function CommaListField({
     <label>
       {label}
       <input
+        placeholder={placeholder}
         defaultValue={values.join(', ')}
         onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
           onChange?.(parseList(e.currentTarget.value))

@@ -1,12 +1,14 @@
+import { NoteOrganization } from './organization-comparison'
 import { X } from 'lucide-react'
 import { Checkbox, Select } from './components/ui/fields'
 import { AsyncButton } from './async-button'
 import { Loading } from './components/ui/loading'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { state as s, api, sync, demo, zone } from './store'
 import { type Note, day, classificationCandidates, indexCandidates } from '../shared/core'
-import { totals, period, money, type Row } from '../shared/usage'
+import { totals, period, money, resolution, type Resolution, type Row } from '../shared/usage'
 export interface Usage {
+  reviewIds?: string[]
   serverTime?: number
   server: boolean
   telegram: boolean
@@ -42,28 +44,38 @@ export interface Usage {
 type Job = Usage['jobs'][number]
 type JobAction = (action: 'retry' | 'deleteJob', key: string) => Promise<void>
 
+const DemoOrganization = import.meta.env.DEV && demo ? lazy(() => import('./demo-organization')) : null
+
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
     [refreshed, setRefreshed] = useState<Date>(),
     [indexResult, showIndexResult] = useState(''),
     [error, report] = useState('')
   const loading = !data && !error
-  const pending = useRef(false)
-  async function load() {
-    if (pending.current) return
-    pending.current = true
+  const [receipt, setReceipt] = useState('')
+  const latest = useRef(0)
+  async function load(afterSettlement = false) {
+    setReceipt('')
+    const request = ++latest.current
     try {
-      set(
+      const usage =
         import.meta.env.DEV && demo
           ? (await import('./demo-usage')).sampleUsage()
-          : await api<Usage>('usage'),
+          : await api<Usage>('usage')
+      if (request !== latest.current) return
+      if (
+        usage.reviewIds &&
+        usage.reviewIds.join() !== (s.organizationReviews ?? []).map((r) => r.id).join()
       )
+        await sync()
+      if (request !== latest.current) return
+      set(usage)
       setRefreshed(new Date())
       report('')
     } catch (e) {
+      if (request !== latest.current) return
+      if (afterSettlement) set(undefined)
       report(e instanceof Error ? e.message : 'Usage unavailable.')
-    } finally {
-      pending.current = false
     }
   }
   useEffect(() => {
@@ -86,6 +98,17 @@ export function UsagePanel() {
       })
       return { ...current, jobs }
     })
+  }
+  async function resolve(result: Resolution) {
+    setReceipt('')
+    if (import.meta.env.DEV && demo) {
+      const { simulateResolution } = await import('./demo-usage')
+      set((current) => current && simulateResolution(current, result))
+    } else {
+      await api('resolveReservation', result)
+      await load(true)
+    }
+    setReceipt('Reservation resolved. No request was sent to the provider.')
   }
   async function indexHistorical() {
     showIndexResult('')
@@ -116,13 +139,35 @@ export function UsagePanel() {
         </AsyncButton>
       </header>
       {demo && (
-        <p className="usage-demo">Sample data · Job actions are simulated. Refresh resets the demo.</p>
+        <p className="usage-demo">Sample data · Actions are simulated. Refresh resets the demo.</p>
       )}
       {loading && <Loading label="Loading AI usage" />}
       {error && <p role="status">{error}</p>}
+      {receipt && <p role="status">{receipt}</p>}
       {data && (
         <>
-          <Budget data={data} />
+          <Budget data={data} resolve={resolve} />
+          {(DemoOrganization || !!s.organizationReviews?.length) && (
+            <div id="organization" className="stack organization-drafts">
+              {DemoOrganization && (
+                <Suspense fallback={<Loading label="Loading comparison" />}>
+                  <DemoOrganization />
+                </Suspense>
+              )}
+              {s.organizationReviews?.map((review) => {
+                const n = s.notes.find((note) => note.id === review.target)
+                return n && (
+                  <NoteOrganization
+                    key={review.id}
+                    n={n}
+                    review={review}
+                    sourceLink={'/library/' + n.id + '?source'}
+                    onReviewed={load}
+                  />
+                )
+              })}
+            </div>
+          )}
           <Jobs
             jobs={data.jobs}
             clockOffset={data.serverTime && refreshed ? data.serverTime - refreshed.getTime() : 0}
@@ -233,9 +278,11 @@ const label = (key: string) => labels[key] ?? key
 const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const dollars = (n: number) => (n !== 0 && n < 1e7 ? money(n) : '$' + (n / 1e9).toFixed(2))
 
-function Budget({ data: d }: { data: Usage }) {
+type Resolve = (result: Resolution) => Promise<void>
+
+function Budget({ data: d, resolve }: { data: Usage; resolve: Resolve }) {
   const { month, today, reset, tomorrow, projection } = useMemo(() => period(d.rows), [d.rows])
-  const unresolved = d.rows.filter(row => row.reservation && row.status === 'pending' && row.held > 0)
+  const unresolved = d.rows.filter((row): row is Row & { reservation: string } => !!row.reservation && row.status === 'pending' && row.held > 0)
   return (
     <>
       <div className="usage-services">
@@ -323,12 +370,116 @@ function Budget({ data: d }: { data: Usage }) {
                 <p>{d.prices.find(p => p.version === row.version)?.model ?? row.version} · Attempt {row.attempt + 1}</p>
                 <time dateTime={row.at}>{new Date(row.at).toISOString()}</time>
                 <p className="text-muted">Ledger key · <code>{row.reservation}</code></p>
+                <ReservationAction ledgerKey={row.reservation} resolve={resolve} />
               </li>
             ))}
           </ul>
         </details>
       )}
     </>
+  )
+}
+
+const tokenLabels = {
+  input: 'Total input',
+  cached: 'Cached input',
+  output: 'Total output',
+  reasoning: 'Reasoning',
+}
+
+function ReservationAction({ ledgerKey, resolve }: { ledgerKey: string; resolve: Resolve }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [outcome, choose] = useState('')
+  const empty = { input: '', cached: '0', output: '', reasoning: '0' }
+  const [counts, setCounts] = useState(empty)
+  if (!open) return <button onClick={() => setOpen(true)}>Resolve reservation</button>
+
+  const unbilled = outcome === 'unbilled'
+  const result = resolution.safeParse({
+    key: ledgerKey,
+    outcome,
+    ...Object.fromEntries(
+      Object.entries(counts).map(([key, value]) => [
+        key,
+        unbilled ? 0 : value === '' ? undefined : Number(value),
+      ]),
+    ),
+  })
+  return (
+    <fieldset className="stack mt-3" disabled={busy}>
+      <label>
+        Verified provider outcome
+        <Select value={outcome} onChange={(e) => choose(e.target.value)}>
+          <option value="">Choose an outcome</option>
+          <option value="settled">Succeeded</option>
+          <option value="failed">Failed with usage</option>
+          <option value="unbilled">Failed without charge</option>
+        </Select>
+      </label>
+      {unbilled ? (
+        <p>This records a failed attempt with zero tokens and releases the full hold.</p>
+      ) : (
+        outcome && (
+          <>
+            <p>
+              Enter token totals including cached input and reasoning tokens. Use zero for unused
+              categories.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(Object.keys(tokenLabels) as (keyof typeof counts)[]).map((key) => (
+                <label key={key}>
+                  {tokenLabels[key]}
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="Token count"
+                    value={counts[key]}
+                    onChange={(e) => setCounts({ ...counts, [key]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+            {!result.success && Object.values(counts).every(Boolean) && (
+              <p role="alert">
+                Enter whole token counts with at least one token. Cached and reasoning counts cannot
+                exceed their totals.
+              </p>
+            )}
+          </>
+        )
+      )}
+      <p className="text-muted">
+        Only confirm an exact match in provider records. This cannot be undone.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <AsyncButton
+          disabled={!result.success}
+          onAction={async () => {
+            if (!result.success) return
+            setBusy(true)
+            try {
+              await resolve(result.data)
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          Confirm resolution
+        </AsyncButton>
+        <button
+          className="soft"
+          onClick={() => {
+            setCounts(empty)
+            choose('')
+            setOpen(false)
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    </fieldset>
   )
 }
 
@@ -559,8 +710,9 @@ function Activity({ data: d }: { data: Usage }) {
         continue
       rows.push(row)
       const spent = Number(row.spent)
-      const key = row.feature + '/' + entry.model
       daily.set(date, (daily.get(date) ?? 0) + spent)
+      if (!spent) continue
+      const key = row.feature + '/' + entry.model
       const group = groups.get(key)
       if (group) group.spent += spent
       else groups.set(key, { feature: row.feature, model: entry.model, spent })
@@ -613,7 +765,7 @@ function Activity({ data: d }: { data: Usage }) {
       </div>
       {!valid ? (
         <p role="alert">Choose a valid start and end date.</p>
-      ) : !groups.size ? (
+      ) : !daily.size ? (
         <p className="usage-card text-muted">No AI requests match these filters.</p>
       ) : (
         <>
@@ -638,31 +790,33 @@ function Activity({ data: d }: { data: Usage }) {
           {t.notes > 0 && (
             <p className="text-muted">Average per organization request · {money(organized / t.notes)}</p>
           )}
-          <strong id="cost-title" className="mt-2">
-            Cost by feature and model
-          </strong>
-          <div className="usage-costs">
-            <table aria-labelledby="cost-title">
-              <thead>
-                <tr>
-                  <th scope="col">Feature</th>
-                  <th scope="col">Model</th>
-                  <th scope="col">Cost (USD)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...groups]
-                  .sort(([, a]: [string, Cost], [, b]: [string, Cost]) => b.spent - a.spent)
-                  .map(([key, group]: [string, Cost]) => (
-                    <tr key={key}>
-                      <th scope="row">{label(group.feature)}</th>
-                      <td>{group.model}</td>
-                      <td>{money(group.spent)}</td>
+          {groups.size > 0 && (
+            <details>
+              <summary id="cost-title">Cost by feature and model</summary>
+              <div className="usage-costs">
+                <table aria-labelledby="cost-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Feature</th>
+                      <th scope="col">Model</th>
+                      <th scope="col">Cost (USD)</th>
                     </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody>
+                    {[...groups]
+                      .sort(([, a]: [string, Cost], [, b]: [string, Cost]) => b.spent - a.spent)
+                      .map(([key, group]: [string, Cost]) => (
+                        <tr key={key}>
+                          <th scope="row">{label(group.feature)}</th>
+                          <td>{group.model}</td>
+                          <td>{money(group.spent)}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
           <details>
             <summary>Daily trend</summary>
             {[...daily]

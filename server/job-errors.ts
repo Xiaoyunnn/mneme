@@ -26,7 +26,6 @@ const localErrors = new Set([
   'Version changed',
   'Changed before delivery',
   'Conflict',
-  'Source preservation failed',
   'Invalid section digest',
   'Empty section',
   'Invalid extracted source',
@@ -94,19 +93,6 @@ const providerCodes = new Set([
 
 export class IndexTargetChanged extends Error {}
 
-const preservationErrors = {
-  title: 'AI returned an empty title.',
-  body: 'AI returned an empty note body.',
-  number: 'AI omitted or changed a number.',
-  code: 'AI omitted or changed a code block.',
-}
-
-export class SourcePreservationError extends Error {
-  constructor(readonly reason: keyof typeof preservationErrors) {
-    super('Source preservation failed · ' + preservationErrors[reason])
-  }
-}
-
 const embeddingMessages = {
   unresolved: 'An earlier embedding request is still unsettled. Check AI usage.',
   pending: 'A recent request for this passage is still pending.',
@@ -152,7 +138,6 @@ export class ModelRequestError extends Error {
 }
 
 export function jobError(error: unknown): string {
-  if (error instanceof SourcePreservationError) return error.message
   if (error instanceof ReservationConflict)
     return (error.feature === 'index' ? embeddingMessages : organizeMessages)[error.reason]
   if (error instanceof GrammyError) {

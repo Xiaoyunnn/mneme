@@ -12,8 +12,8 @@ import {
   schema,
   active,
 } from '../../shared/core'
-import { ask, evaluate, search, manualOrganizationRetry, type AIJob } from '../../server/ai'
-import { meter, limits, routes } from '../../server/meter'
+import { ask, evaluate, search, decideOrganization, manualOrganizationRetry, type AIJob } from '../../server/ai'
+import { meter, limits, routes, resolveReservation, unresolvedReservation } from '../../server/meter'
 import { reservationGraceMs } from '../../server/ai-cache'
 import {
   type Work,
@@ -85,6 +85,7 @@ export default async function handler(req: Request) {
       delete next.prefs.webExtract
       delete next.prefs.notifyCapture
       delete next.prompt
+      delete next.organizationReviews
       next.epoch = s.epoch + 1
       if (!(await store.commit(rev, next))) return json({ error: 'Conflict' }, 409)
       return json(true)
@@ -112,6 +113,20 @@ export default async function handler(req: Request) {
           : await queueClassification(store, s, versions, z.boolean().parse(data.includeOtherTypes))
       if (queued) await wake()
       return json({ queued })
+    }
+    if (action === 'reviewOrganization') {
+      const { id, decision } = z
+        .strictObject({
+          id: z.uuid(),
+          decision: z.enum(['approve', 'retry']),
+        })
+        .parse(data)
+      const work: Work[] = []
+      const next = decideOrganization(s, id, decision, work)
+      if (!next || !(await store.commit(rev, next, work)))
+        return json({ error: 'Library or permissions changed. Sync and check the draft again.' }, 409)
+      if (work.length) await wake()
+      return json(true)
     }
     if (action === 'generate') {
       const { feature, ids, advanced } = z
@@ -225,6 +240,11 @@ export default async function handler(req: Request) {
             : 'complete',
       )
     }
+    if (action === 'resolveReservation') {
+      if (!(await resolveReservation(store, data)))
+        return json({ error: 'Reservation no longer eligible. Refresh AI usage.' }, 409)
+      return json(true)
+    }
     if (action === 'usage') {
       const [{ data: prices, error }, { data: jobs, error: failure }] = await Promise.all([
         db.from('prices').select('*'),
@@ -243,8 +263,7 @@ export default async function handler(req: Request) {
           .range(start, start + 499)
         if (page.error) throw Error()
         for (const { key, ...row } of page.data) {
-          const unresolved = row.status === 'pending' && row.held > 0 && Date.parse(row.at) <= cutoff
-          rows.push(unresolved ? { ...row, reservation: key } : row)
+          rows.push(unresolvedReservation(row, cutoff) ? { ...row, reservation: key } : row)
         }
         if (page.data.length < 500) break
       }
@@ -252,6 +271,7 @@ export default async function handler(req: Request) {
         rows,
         prices,
         jobs,
+        reviewIds: s.organizationReviews?.map(item => item.id) ?? [],
         serverTime: Date.now(),
         limits,
         routes,

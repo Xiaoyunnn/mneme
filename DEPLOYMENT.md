@@ -144,7 +144,7 @@ If the RPC is unavailable immediately after migration, wait for the API schema r
 
 ## Telegram and scheduled work
 
-**Remote change and real messages.** Create a bot with BotFather. Keep its token in Functions. Identify your numeric user and private chat IDs from a private test update while no webhook is set. Do not use a group chat or a username. Set TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USER_ID, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET and TELEGRAM_ENABLED=true. Use a new high-entropy secret containing Telegram-compatible characters, for example one generated locally with `openssl rand -hex 32`. Redeploy. In Settings enable Telegram access, leave daily delivery paused, then register from a private shell with tracing disabled.
+**Remote change and real messages.** Create a bot with BotFather. Keep its token in Functions. Identify your numeric user and private chat IDs from a private test update while no webhook is set. Do not use a group chat or a username. Set TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USER_ID, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET and TELEGRAM_ENABLED=true. Use a new high-entropy secret containing Telegram-compatible characters, for example one generated locally with `openssl rand -hex 32`. Redeploy. In Settings enable Telegram access, leave daily delivery paused, choose **Save changes** and wait for sync. Then register from a private shell with tracing disabled.
 
 ```sh
 read -rsp 'Bot token ' BOT; echo
@@ -166,7 +166,7 @@ select key,status,tries,lease,error from public.jobs
  where kind='delivery' order by lease desc limit 10;
 ```
 
-Resume the same session from the web after rating in Telegram. Repeated callbacks must leave only one grade. See [Netlify scheduling](https://docs.netlify.com/build/functions/scheduled-functions/) and [background work](https://docs.netlify.com/build/functions/background-functions/). Pause daily delivery in Settings. For an immediate shutdown disable Telegram access, call Bot API deleteWebhook using your private shell, disable the server switch and redeploy. Rotate leaked secrets.
+Resume the same session from the web after rating in Telegram. Repeated callbacks must leave only one grade. See [Netlify scheduling](https://docs.netlify.com/build/functions/scheduled-functions/) and [background work](https://docs.netlify.com/build/functions/background-functions/). To pause daily delivery in Settings, clear **Daily delivery** and choose **Save changes**. For an immediate shutdown disable Telegram access, save the change, call Bot API deleteWebhook using your private shell, disable the server switch and redeploy. Rotate leaked secrets.
 
 ## Background job upgrades
 
@@ -220,7 +220,7 @@ If charges change, insert a new row with a new version and effective UTC timesta
 
 Apply `20261230000300_spending_limits.sql` before deploying the updated functions. The migration removes the daily request cap for both old and new workers. Remove any obsolete `AI_MAX_DAILY_REQUESTS` setting. Jobs blocked by the former cap can be retried from **Settings → AI usage**. They stay failed until retried.
 
-**Remote change and potential charges.** Set OPENAI_API_KEY and AI_ENABLED=true in Production Functions and redeploy. Set an independent provider budget or alert. In Settings choose lower limits as appropriate, then enable the owner switch and individual features. The defaults are $10 per Singapore month and $1 per day. There is no daily request count limit. The hard monthly ceiling remains $10. Test a single synthetic note. Check that #private, excluded collections and restricted sources stay out of retrieval, model context and Telegram. Historical indexing requires confirmation. Review generated output against sources before relying on it.
+**Remote change and potential charges.** Set OPENAI_API_KEY and AI_ENABLED=true in Production Functions and redeploy. Set an independent provider budget or alert. In Settings choose lower limits as appropriate, then enable the owner switch and individual features. Choose **Save changes** and wait for sync. The defaults are $10 per Singapore month and $1 per day. There is no daily request count limit. The hard monthly ceiling remains $10. Test a single synthetic note. Check that #private, excluded collections and restricted sources stay out of retrieval, model context and Telegram. Historical indexing requires confirmation. Review generated output against sources before relying on it.
 
 For a separate opt-in **paid** smoke check, use an isolated local test project with only synthetic records, verified prices, a dedicated test key, owner permission for Ask and indexing, and nonzero local caps. Do not copy production keys. Run
 
@@ -232,9 +232,9 @@ ALLOW_PAID_SMOKE=yes node --env-file=.local/env --import tsx scripts/smoke.ts
 
 In **Settings → AI usage**, refresh and expand **Unresolved reservations**. This lists pending holds past the worker grace period across all dates. The daily and monthly bars include only their own periods. A hold is a local budget estimate. Its age alone cannot tell you whether the provider billed the request.
 
-1. Use the ledger key to find one pending attempt in the private database. The key is internal to Mneme. Match the UTC timestamp, model and token categories with authoritative provider records. If several requests could match or only aggregate usage is available, leave the hold pending.
-2. Only after confirming the outcome, use the owner UUID and exact attempt key with `public.settle` below. The counts are total input, cached input, total output and reasoning tokens. Cached and reasoning counts are already included in their respective totals. Set the final flag to true for a failed attempt. Use four zeros only for a confirmed zero-charge failure.
-3. Refresh AI usage. A successful settlement clears that hold and records the estimated cost. A false result means no pending row matched. Recheck the ledger before taking further action. Never delete a ledger row to free capacity.
+1. Match the UTC timestamp, model and token categories with authoritative provider records. The ledger key is internal to Mneme. If several requests could match or only aggregate usage is available, leave the hold pending.
+2. Choose **Resolve reservation** on that attempt. For **Succeeded** or **Failed with usage**, enter total input, cached input, total output and reasoning tokens. Include cached and reasoning tokens in their respective totals. Choose **Failed without charge** only for a confirmed zero-charge failure.
+3. Select **Confirm resolution** to record the outcome and refresh usage. If the hold changed, refresh before taking further action. Never delete a ledger row to free capacity.
 
 Settlement does not restore a missing model response or reset the request retry limit. Retrying or deleting a job cannot clear a hold. Retries incur separate reservations. The application limit excludes taxes, other clients using the key and provider corrections. Warnings begin at 80%.
 
@@ -256,7 +256,7 @@ Example settlement for verified usage only
 select public.settle('OWNER_UUID'::uuid,'ATTEMPT_KEY',4000,0,500,0,false);
 ```
 
-The example Terra attempt settles to $0.0065 at the initial rate. A repeat settlement returns false. Leave an unknown charge pending. A confirmed zero-charge failure can be settled with four zeros and true. Disable the owner's AI switch immediately to invalidate queued work. Then set AI_ENABLED=false and redeploy. Revoke the provider key for emergency shutdown. Opt-out cannot undo a request already sent.
+The example Terra attempt settles to $0.0065 at the initial rate. A repeat settlement returns false. Leave an unknown charge pending. A confirmed zero-charge failure can be settled with four zeros and true. To invalidate queued work, disable the owner's AI switch, choose **Save changes** and verify that the change syncs. Then set AI_ENABLED=false and redeploy. Revoke the provider key for emergency shutdown. Opt-out cannot undo a request already sent.
 
 ## Portability and rollback
 

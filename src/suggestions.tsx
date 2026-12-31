@@ -1,5 +1,6 @@
-import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
-import { useMemo, useRef, useState, type TouchEvent } from 'react'
+import { ArrowUpRight } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ComparisonPanel } from './comparison-panel'
 import { Link } from 'react-router-dom'
 import { active, normalize, type Note, type State } from '../shared/core'
 import { useCollectionPath } from './note-actions'
@@ -28,71 +29,22 @@ function matches(state: State, n: Note) {
 
 export function Suggestions({ n, state }: { n: Note; state: State }) {
   const items = useMemo(() => matches(state, n), [state, n])
-  const [position, setPosition] = useState(0)
-  const touch = useRef<React.Touch | null>(null)
-  if (!items.length) return null
-
-  // Resolving a pair removes it. Stay at the same slot, or step back at the end.
-  const index = Math.min(position, items.length - 1)
-  const { other, suggestion } = items[index]
-  function move(delta: number) {
-    setPosition((index + delta + items.length) % items.length)
-  }
-  function swipe(e: TouchEvent) {
-    const start = touch.current
-    touch.current = null
-    if (!start || e.touches.length || items.length < 2) return
-    const end = e.changedTouches[0]
-    const dx = end.clientX - start.clientX
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(end.clientY - start.clientY) * 1.5) return
-    e.preventDefault()
-    move(dx < 0 ? 1 : -1)
-  }
-
   return (
-    <section
-      className="suggestions"
-      aria-label="Suggested connections"
-      onTouchStart={(e: TouchEvent) => {
-        touch.current =
-          e.currentTarget.contains(e.target as Node) && e.touches.length === 1 ? e.touches[0] : null
-      }}
-      onTouchEnd={swipe}
-      onTouchCancel={() => {
-        touch.current = null
-      }}
-      onKeyDown={(e: React.KeyboardEvent) => {
-        if (!e.currentTarget.contains(e.target as Node)) return
-        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || items.length < 2) return
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-        e.preventDefault()
-        move(e.key === 'ArrowLeft' ? -1 : 1)
-      }}
+    <ComparisonPanel
+      heading="Suggested connections"
+      itemLabel="suggestion"
+      items={items}
+      describe={({ other }) => title(other)}
     >
-      <header>
-        <h2>Suggested connections</h2>
-        {items.length > 1 && (
-          <div className="suggestion-pager">
-            <button aria-label="Previous suggestion" onClick={() => move(-1)}>
-              <ChevronLeft />
-            </button>
-            <span aria-live="polite" aria-atomic="true">
-              {index + 1} of {items.length}
-              <span className="sr-only"> · {title(other)}</span>
-            </span>
-            <button aria-label="Next suggestion" onClick={() => move(1)}>
-              <ChevronRight />
-            </button>
-          </div>
-        )}
-      </header>
-      <SuggestionCard
-        key={other.id + ':' + other.v + ':' + n.v}
-        n={n}
-        other={other}
-        suggestion={suggestion}
-      />
-    </section>
+      {({ other, suggestion }) => (
+        <SuggestionCard
+          key={other.id + ':' + other.v + ':' + n.v}
+          n={n}
+          other={other}
+          suggestion={suggestion}
+        />
+      )}
+    </ComparisonPanel>
   )
 }
 

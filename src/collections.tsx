@@ -84,6 +84,7 @@ export function CollectionField({
           ref={input}
           id={id}
           role="combobox"
+          placeholder="Choose or enter a collection"
           autoComplete="off"
           aria-autocomplete="list"
           aria-expanded={open}

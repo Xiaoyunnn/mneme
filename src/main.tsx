@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
 } from 'react'
-import { BrowserRouter, Link, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import {
   Search,
   Plus,
@@ -29,6 +29,7 @@ import {
 import { type Note, active, draft, pending, randomNote, day, uid, older } from '../shared/core'
 import {
   state as s,
+  demo,
   zone,
   owner,
   name,
@@ -168,7 +169,9 @@ function CaptureProgress({ id, phase }: CaptureStatus) {
       {phase === 'pending' ? (
         'Processing capture…'
       ) : phase === 'complete' ? (
-        <Link to={'/library/' + id}>View saved note</Link>
+        <Link to={'/library/' + id}>
+          {s.organizationReviews?.some(item => item.target === id) ? 'Review organization' : 'View saved note'}
+        </Link>
       ) : (
         <Link to="/settings">
           {phase === 'failed' ? 'Processing failed · Retry in Settings' : 'Check processing in Settings'}
@@ -475,6 +478,9 @@ function App() {
           <Route path="/library/:id?" element={<Library />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/ask" element={<Ask />} />
+          {import.meta.env.DEV && demo && (
+            <Route path="/demo/organization" element={<Navigate replace to="/settings#organization" />} />
+          )}
           <Route path="/review" element={<Review />} />
           <Route path="*" element={<Today ids={ids} />} />
         </Routes>

@@ -1,10 +1,12 @@
 import { cachedEmbedding } from './ai-cache'
-import { SourcePreservationError } from './job-errors'
 import { cleanLinks, linkIndex } from '../shared/links'
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
 import {
   type Extract,
+  type OrganizationReview,
+  currentOrganization,
+  organizationReview,
   allowed,
   evidenceIndex,
   inCollection,
@@ -355,39 +357,61 @@ function applyOrganization(
   request: OrganizationRequest,
   out: z.infer<typeof organized>,
   work: Work[],
+  notifyCapture = false,
 ) {
   const { body: evidence, candidates } = request.input
-  if (!out.title.trim()) throw new SourcePreservationError('title')
-  if (!out.markdown.trim()) throw new SourcePreservationError('body')
+  const flags: OrganizationReview['flags'] = []
+  if (!out.title.trim()) flags.push('title')
   const organizedBody = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
     .filter(Boolean)
     .join('\n\n')
   const body = cleanLinks(organizedBody, s === request.original ? request.lookup : linkIndex(s))
-  if (!body.trim()) throw new SourcePreservationError('body')
-  for (const block of evidence.match(/```[\s\S]*?```/g) ?? []) {
-    if (!body.includes(block)) throw new SourcePreservationError('code')
-  }
+  if (!out.markdown.trim() || !body.trim()) flags.push('body')
+  if (evidence.match(/```[\s\S]*?```/g)?.some((block) => !body.includes(block))) flags.push('code')
   const numbers = new Set(proseNumbers(body))
-  if (proseNumbers(evidence).some((value) => !numbers.has(value)))
-    throw new SourcePreservationError('number')
+  if (proseNumbers(evidence).some((value) => !numbers.has(value))) flags.push('number')
+
+  const changes: OrganizationReview['changes'] = {
+    title: out.title.trim() ? out.title : n.title,
+    body: body.trim() ? body : n.body,
+    folder: isWiki(n) || inCollection(out.folder, 'Wiki') ? n.folder : out.folder,
+    type: out.type,
+    tags: out.tags,
+    policy:
+      n.policy !== 'Never' && out.review && out.type === 'Knowledge' && s.prefs.cards
+        ? 'Generate'
+        : n.policy,
+  }
+  const matches = candidates.filter((h) => out.related.includes(h.id) || h.id === out.candidate)
+  const proposal = { changes, matches, reason: out.reason, notifyCapture }
+  if (!flags.length) return saveOrganization(s, n, proposal, work)
+
+  const review = organizationReview.parse({
+    ...proposal,
+    id: uid(),
+    target: n.id,
+    v: n.v,
+    epoch: s.epoch,
+    flags,
+    sources: candidates.map(({ id }) => ({ id, v: note(s, id)!.v })),
+    labels: request.labelSources.map((source) => source.id),
+  })
+  return { ...s, organizationReviews: [...(s.organizationReviews ?? []), review] }
+}
+
+function saveOrganization(
+  s: State,
+  n: Note,
+  proposal: Pick<OrganizationReview, 'changes' | 'matches' | 'reason' | 'notifyCapture'>,
+  work: Work[],
+) {
   const next = change(
     s,
     {
       op: 'save',
       id: n.id,
       v: n.v,
-      data: {
-        ...n,
-        title: out.title,
-        folder: isWiki(n) || inCollection(out.folder, 'Wiki') ? n.folder : out.folder,
-        type: out.type,
-        tags: out.tags,
-        body,
-        policy:
-          n.policy !== 'Never' && out.review && out.type === 'Knowledge' && s.prefs.cards
-            ? 'Generate'
-            : n.policy,
-      },
+      data: { ...n, ...proposal.changes },
     },
     uid(),
     'AI',
@@ -398,8 +422,7 @@ function applyOrganization(
   const exact = update ? wikiMatch(next, m.title) : []
   const targets = new Set<string>()
   if (exact.length === 1 && allowed(next, exact[0])) targets.add(exact[0].id)
-  for (const h of candidates) {
-    if (!out.related.includes(h.id) && h.id !== out.candidate) continue
+  for (const h of proposal.matches) {
     const target = note(next, h.id)!
     if (update && isWiki(target) && !(exact.length > 1 && exact.includes(target))) targets.add(h.id)
     else
@@ -410,7 +433,7 @@ function applyOrganization(
         bv: m.v,
         quotes: [h.text, m.body],
         proposal: m.body,
-        reason: out.reason,
+        reason: proposal.reason,
       })
   }
   if (update) {
@@ -421,7 +444,24 @@ function applyOrganization(
     if (!targets.size && !exact.length && m.type === 'Knowledge') work.push(job(next, 'wiki', [m]))
   }
   automatic(next, m, work, false)
+  if (proposal.notifyCapture) work.push(...completion(next, m, 'organized', work))
   return next
+}
+
+export function decideOrganization(s: State, id: string, decision: 'approve' | 'retry', work: Work[]) {
+  const review = s.organizationReviews?.find((item) => item.id === id)
+  if (!review || !enabled(s, 'organize') || !currentOrganization(s, review)) return
+  const n = note(s, review.target)!
+  if (decision === 'approve') return saveOrganization(s, n, review, work)
+
+  const retry = job(s, 'organize', [n], false, review.id)
+  retry.payload = {
+    ...(retry.payload as AIJob),
+    notifyCapture: review.notifyCapture,
+    repair: { reason: review.flags[0], conservative: true },
+  }
+  work.push(retry)
+  return { ...s, organizationReviews: s.organizationReviews!.filter((item) => item.id !== id) }
 }
 type IndexCursor = { model: string; next: number }
 export async function indexNote(
@@ -563,7 +603,7 @@ function typeEvidence(n: Note) {
 export type AIJob = {
   manualRetry?: string
   organizationKey?: string
-  repair?: { reason: SourcePreservationError['reason']; conservative: boolean }
+  repair?: { reason: OrganizationReview['flags'][number]; conservative: boolean }
   cursor?: IndexCursor
   digest?: Digest
   notifyCapture?: boolean
@@ -603,6 +643,7 @@ export async function processAI(
     return
   }
   const n = notes[0]
+  if (p.f === 'organize' && s.organizationReviews?.some(item => item.target === n.id)) return
   const retry = {
     manualRetry: p.manualRetry,
     previousKey: p.organizationKey,
@@ -693,8 +734,8 @@ export async function processAI(
         organization(latest.s, latest.rev)
       }
       const jobs: Work[] = []
-      const next = applyOrganization(base.s, note(base.s, n.id)!, request, out, jobs)
-      if (p.notifyCapture) jobs.push(...completion(next, note(next, n.id)!, 'organized', jobs))
+      if (base.s.organizationReviews?.some(item => item.target === n.id)) return
+      const next = applyOrganization(base.s, note(base.s, n.id)!, request, out, jobs, p.notifyCapture)
       if (!attempt) await checkpoint?.('Prepared note changes')
       if (await store.commit(base.rev, next, jobs)) return
     }

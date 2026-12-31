@@ -25,8 +25,7 @@ export const auth =
     : null
 export let owner = '',
   name = '',
-  zone = 'Asia/Singapore',
-  trusted = false
+  zone = 'Asia/Singapore'
 export let aiRestriction: string | null = demo
   ? 'AI requests are unavailable in the local demo.'
   : 'Sync your library to check AI availability.'
@@ -45,7 +44,8 @@ export function finishCapture(id: string, phase: CaptureStatus['phase']) {
 }
 
 let serial = 0,
-  busy = false
+  busy = false,
+  signingOut = false
 const listeners = new Set<() => void>()
 export const subscribe = (fn: () => void) => {
   listeners.add(fn)
@@ -96,27 +96,15 @@ function cached() {
     captures: state.captures.filter((x: Capture) => captures.has(x.id)),
     cards: state.cards.filter((c: Card) => c.sources.every((x: CardSource) => noteIds.has(x.id))),
     suggestions: [],
+    organizationReviews: undefined,
   }
 }
 const journal = () => space() + ':journal'
 async function persist() {
-  if (!trusted) return
+  if (signingOut) return
   const writing = queue.slice()
   await set(space(), { state: cached(), queue, conflicts, name, zone })
   for (const item of writing) sessionStorage.removeItem(journal() + item.key)
-}
-export async function trust(value: boolean) {
-  if (!value && (queue.length || conflicts.length)) throw Error('Resolve pending changes first')
-  trusted = value
-  if (value) {
-    await persist()
-    localStorage.setItem('trusted:' + owner, '1')
-    await navigator.storage?.persist?.()
-  } else {
-    await del(space())
-    localStorage.removeItem('trusted:' + owner)
-  }
-  notify()
 }
 export async function logout() {
   if (
@@ -131,9 +119,16 @@ export async function logout() {
   queue = []
   conflicts = []
   sessionStorage.removeItem('draft:' + owner)
-  await trust(false)
-  await auth?.auth.signOut({ scope: 'local' })
-  location.replace('/')
+  // A background sync can finish while sign-out is clearing this owner's cache.
+  signingOut = true
+  try {
+    await del(space())
+    await auth?.auth.signOut({ scope: 'local' })
+    location.replace('/')
+  } catch (error) {
+    signingOut = false
+    throw error
+  }
 }
 export function send(action: Op, afterPersist?: () => void) {
   try {
@@ -147,12 +142,11 @@ export function send(action: Op, afterPersist?: () => void) {
     }
     if (!demo) {
       queue.push(item)
-      if (trusted)
-        try {
-          sessionStorage.setItem(journal() + item.key, JSON.stringify(item))
-        } catch {
-          notify('Keep this tab open until saved')
-        }
+      try {
+        sessionStorage.setItem(journal() + item.key, JSON.stringify(item))
+      } catch {
+        notify('Keep this tab open until saved')
+      }
     }
     if (!demo) status = 'Pending · ' + queue.length
     const after = state
@@ -174,7 +168,7 @@ export function send(action: Op, afterPersist?: () => void) {
   }
 }
 export async function sync() {
-  if (busy || !owner || demo) return
+  if (busy || !owner || demo || signingOut) return
   busy = true
   let refresh = false
   try {
@@ -198,6 +192,7 @@ export async function sync() {
         }
         throw e
       }
+      if (signingOut) return
       zone = response.zone
       aiRestriction = response.aiRestriction ?? null
       if (item?.action.op === 'save' && item.action.source === 'Web' && !item.action.v)
@@ -285,8 +280,7 @@ export async function init() {
       name = session.user.user_metadata.full_name || session.user.email?.split('@')[0] || 'Owner'
       if (location.pathname === '/auth/callback') history.replaceState({}, '', '/')
     }
-    trusted = demo || !!localStorage.getItem('trusted:' + owner)
-    const cache = trusted ? await get(space()) : null
+    const cache = await get(space())
     if (cache) {
       ;({ state, queue, conflicts, name, zone } = cache)
       for (const k of Object.keys(sessionStorage).filter((k: string) => k.startsWith(journal()))) {
@@ -312,6 +306,8 @@ export async function init() {
     } else {
       if (!navigator.onLine && !cache) throw Error('No saved data on this device. Reconnect first.')
       await sync()
+      // The browser may decline persistent storage. IndexedDB still works without it.
+      if (ready) void navigator.storage?.persist?.().catch(() => {})
     }
     let today = day(Date.now(), zone)
     setInterval(() => {
@@ -322,9 +318,6 @@ export async function init() {
       }
     }, 30000)
     for (const evt of ['focus', 'online', 'offline']) window.addEventListener(evt, () => void sync())
-    window.addEventListener('beforeunload', (e: BeforeUnloadEvent) => {
-      if (!trusted && queue.length) e.preventDefault()
-    })
   } catch (e) {
     status = 'Unable to load'
     notify((e as Error).message)

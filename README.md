@@ -17,7 +17,13 @@ Visit http://127.0.0.1:5173. Demo mode runs only on loopback with the explicit V
 
 In a fresh demo, open [Why volume totals can disagree](http://127.0.0.1:5173/library/06fb51b6-f6e3-447e-99a0-4ccc8a8e0b18) and scroll below **Create a card**. Use the arrows or swipe through three sample connections. Choose **Compare with this note** to see the matching passage. Only the action buttons change the notes or dismiss a suggestion.
 
+Open the [source preservation demo](http://localhost:5173/settings#organization) or choose **Settings → AI usage → Organization drafts awaiting review**. The draft changes a price refresh interval from 60 seconds to 60 minutes. Swipe or use the arrows to switch versions, or expand **Compare with original capture** to see both texts. Try approval or a simulated retry, then use **Reset comparison** to try the other choice. This example makes no model calls and leaves your library untouched.
+
 Try adding a thought on Today. In Library, search for 成交量, daily bar or include_off_market_trades. Open the Telegram source to compare the raw observation. Use Create a card, optionally add another source and narrow each quote to the exact supporting passage. Start review from Today. Reveal the answer, then choose your rating. Skip moves on without changing the card. Use the profile for Settings on mobile.
+
+## Save preferences
+
+In Settings, edit **Review & Telegram**, **Source ingestion**, and **Privacy & AI** together. Choose **Save changes** below the monthly and daily budgets to queue one update. Leaving Settings discards unsaved edits. **Sync now** and **Test delivery** use saved settings. Wait for sync before relying on changes to server permissions or spending limits.
 
 ## Capture a source
 
@@ -88,6 +94,10 @@ Editing the indexed note or changing its AI permissions stops work on the old ve
 
 When another worker has already requested the same passage, Mneme checks for a saved response or a reusable embedding. A recent pending request or a newly settled request with no saved result gets time to finish. The queue checks again automatically. A failed request can retry immediately. After the waiting period, a missing result can also use a new metered attempt, subject to the configured retry and spending limits. An unsettled original request keeps its budget reservation. A budget block stops processing and shows the specific limit in Settings.
 
+If organization may have changed a number, unit or code block, or returned an empty title or body, Mneme keeps the saved note unchanged and waits for review. Open the note or find the draft in **Settings → AI usage → Organization drafts awaiting review**. Compare the original captures, current text and proposed revision. **Approve organization** saves the displayed changes and allows configured follow-up jobs to run. **Disapprove and retry** discards the proposal and queues a new metered attempt. Unflagged drafts save automatically. Editing the note or changing AI permissions can invalidate a pending draft.
+
+For overdue holds, expand **Unresolved reservations** and choose **Resolve reservation** on the matching attempt. Verify the outcome against provider records before confirming. Leave uncertain charges pending.
+
 For a failed **Organize note** job, choose **Retry job** to check for a saved response. Once matching reservations are resolved, an explicit retry can authorize one new metered attempt per organization request, even if automatic retries ran out. A recent settlement gets time to finish saving. Outstanding holds still count against the budget. See [reconciliation instructions](DEPLOYMENT.md#reconcile-an-unresolved-reservation) if a hold persists. If the note changed, open the current version and choose **Organize with AI** instead.
 
 If jobs stay ready, check **jobs-background**, the production `APP_URL` and the 10-minute **clock** function. For failed jobs, check the bot configuration before retrying in Settings. Keep bot tokens, webhook secrets and job payloads private.
@@ -138,7 +148,7 @@ Expect HTML for the first two, JSON 401 for the third, then 403, 403 and 404. A 
 
 ## Classify historical notes
 
-In **Settings → Privacy & AI**, turn on **Enable AI** and **Classify historical notes**. Wait for settings to sync, then choose **AI usage → Historical notes → Classify historical notes**. By default the selection covers active Knowledge notes with titles and text, including Obsidian imports. Select **Also reclassify other note types** to include existing labels. Private notes, excluded collections and notes with AI disabled are skipped.
+In **Settings → Privacy & AI**, turn on **Enable AI** and **Classify historical notes**. Choose **Save changes**, wait for sync, then choose **AI usage → Historical notes → Classify historical notes**. By default the selection covers active Knowledge notes with titles and text, including Obsidian imports. Select **Also reclassify other note types** to include existing labels. Private notes, excluded collections and notes with AI disabled are skipped.
 
 Review the count and model before confirming. Each eligible note can use a metered request plus retries on the light model. The classifier reads the title and body, using the beginning and end for long notes. It skips attachments and leading YAML metadata. Changed types appear in version history. The note text, tags, collection, links and original captures stay unchanged. The local demo previews the selection without calling OpenAI.
 
@@ -183,6 +193,6 @@ The browser suite captures [Today](screens/Today.png), [Library](screens/Library
 
 - A single owner row holds a small versioned JSON aggregate with immutable captures, editable notes, prior versions, links, settings, review sessions and events. A compare-and-swap transaction maintains search and due-card projections, incremental changes and durable jobs. This deliberately favors a personal library of short notes. Each sync transfers the snapshot. Keep the serialized vault comfortably below 4 MB including history. Attachments are separate, up to 4 MB each. Split very large notes and exports before importing. Request and response sizes, database storage and job runtimes still apply.
 - Clock checks use Asia/Singapore by default. Daily delivery is opt-in. The scheduler also drains expired or retryable jobs. SQL claims, Telegram update keys and stable operation IDs tolerate replay. A crash after Telegram accepts a message but before its receipt is stored can still cause a repeat notification. Grades and captures are independently deduplicated.
-- Enable trusted storage explicitly. It retains the 15 most recently edited entries, bookmarks and session dependencies, plus queued operations. Attachments require a connection. A short session journal covers reload during writes. Resolve conflicts from Settings. Sign-out asks before discarding pending work. Browser eviction can erase unsynced work. Treat device access as access to the local copy. Reconnect to refresh permissions and use a single tab for offline work.
+- Every signed-in device automatically caches the 15 most recently edited entries, bookmarks and session dependencies, plus queued operations. Attachments require a connection. A short session journal covers reload during writes. Resolve conflicts from Settings. Sign-out clears the local cache and asks before discarding pending work. Browser eviction can erase unsynced work. Treat device access as access to the local copy. Reconnect to refresh permissions and use a single tab for offline work.
 - Images and PDFs stay in private Storage. Remote Markdown images are blocked. Image analysis and scanned PDF transcription require explicit permission and a verified vision price. Unpriced requests are denied. Exact matches and manual review continue without AI. Use short, precise quotes when making cards. A changed supporting quote or a restricted source suspends the card. Reconcile it through the source's review cards.
 - The mirror reads active notes including the owner's private ones. Keep its token as sensitive as the vault. Model and Telegram privacy preferences are separate from authorized owner exports. See [portability](DEPLOYMENT.md#portability-and-rollback).

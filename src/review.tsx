@@ -1,8 +1,19 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { X, FileText, ChevronRight } from 'lucide-react'
+import { X, FileText, ChevronRight, Check, RotateCw } from 'lucide-react'
 import { state as s, send, zone, api } from './store'
-import { type CardSource, current, day, grades, previews, note, uid, type Card } from '../shared/core'
+import {
+  type CardSource,
+  current,
+  day,
+  eligible,
+  evidenceIndex,
+  grades,
+  previews,
+  note,
+  uid,
+  type Card,
+} from '../shared/core'
 import { Pin, Modal, url, title } from './ui'
 export function Review() {
   const r = s.session,
@@ -20,7 +31,7 @@ export function Review() {
           <X />
         </button>
         <strong>{r.extra ? 'Extra practice' : 'Daily review'}</strong>
-        <Modal title="Review options" triggerLabel="Options">
+        <Modal className="review-options" title="Review options" triggerLabel="Options">
           <Link to="/settings">Settings</Link>
           {c && (
             <button
@@ -48,15 +59,46 @@ export function Review() {
           <Question key={c.id + r.id} c={c} />
         </>
       ) : (
-        <div className="stack">
-          <h1>Review complete</h1>
-          <Link to="/">Back to Today</Link>
-          <button onClick={() => send({ op: 'start', extra: true, id: uid() })}>Extra practice</button>
-        </div>
+        <ReviewComplete />
       )}
     </main>
   )
 }
+
+function ReviewComplete() {
+  const session = s.session!
+  const count = session.queue.length
+  const reviewed = s.events.filter((event) => event.session === session.id).length
+  const index = evidenceIndex(s)
+  const canPractice = s.cards.some((card) => eligible(s, card, index))
+  return (
+    <section className="review-complete" aria-labelledby="completion-title">
+      <Check aria-hidden="true" />
+      <h1 id="completion-title">Review complete</h1>
+      <p>
+        {count === 0
+          ? 'No cards were due for this session.'
+          : reviewed === 0
+            ? 'No cards rated this session.'
+            : reviewed === count
+              ? `You reviewed ${count} ${count === 1 ? 'card' : 'cards'}.`
+              : `You reviewed ${reviewed} of ${count} cards.`}
+      </p>
+      <div className="completion-actions">
+        <Link className="primary" to="/">
+          Back to Today
+        </Link>
+        {canPractice && (
+          <button className="soft" onClick={() => send({ op: 'start', extra: true, id: uid() })}>
+            <RotateCw aria-hidden="true" />
+            Extra practice
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
 let returnTo = ''
 function Question({ c }: { c: Card }) {
   const [shown, reveal] = useState(returnTo === c.id + ':' + c.v),

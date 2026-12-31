@@ -13,7 +13,7 @@ export function LinkCleanup() {
   const [error, setError] = useState('')
 
   async function scan() {
-    // The trusted-device cache only includes a subset of notes.
+    // The offline cache only includes a subset of notes.
     if (!demo && !(await sync()))
       throw Error('Finish syncing your library before scanning for broken links.')
     const lookup = linkIndex(state)

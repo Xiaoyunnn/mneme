@@ -16,6 +16,7 @@ export function useCollectionPath() {
 
 function organizeReason(n: Note) {
   if (!navigator.onLine) return 'Reconnect to organize this note.'
+  if (s.organizationReviews?.some(item => item.target === n.id)) return 'Review the existing draft in this note.'
   const restriction = noteRestriction(s, n)
   if (restriction) return restriction
   if (!s.prefs.ai) return 'Turn on “Enable AI” in Settings → Privacy & AI.'

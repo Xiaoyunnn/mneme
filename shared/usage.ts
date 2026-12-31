@@ -1,4 +1,20 @@
+import { z } from 'zod'
 import { day } from './core'
+
+const tokens = z.int32().nonnegative()
+export const resolution = z
+  .strictObject({
+    key: z.string().min(1),
+    outcome: z.enum(['settled', 'failed', 'unbilled']),
+    input: tokens,
+    cached: tokens,
+    output: tokens,
+    reasoning: tokens,
+  })
+  .refine((x) => x.cached <= x.input && x.reasoning <= x.output)
+  .refine((x) => (x.input + x.output === 0) === (x.outcome === 'unbilled'))
+export type Resolution = z.infer<typeof resolution>
+
 export type Row = {
   reservation?: string
   at: string

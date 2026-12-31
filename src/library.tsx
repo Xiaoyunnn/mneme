@@ -1,3 +1,4 @@
+import { NoteOrganization } from './organization-comparison'
 import { AsyncButton } from './async-button'
 import {
   Fragment,
@@ -256,6 +257,7 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
           Title
           <input
             required={!n}
+            placeholder="Give your note a title"
             value={data.title}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => change({ title: e.target.value })}
           />
@@ -265,6 +267,7 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
           <textarea
             required={!n}
             rows={12}
+            placeholder="Write your note in Markdown…"
             value={data.body}
             onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => change({ body: e.target.value })}
           />
@@ -282,11 +285,13 @@ function Editor({ n, folder = 'Inbox' }: { n?: Note; folder?: string }) {
         ))}
         <CommaListField
           label="Tags"
+          placeholder="e.g. research, trading"
           values={data.tags}
           onChange={(tags: string[]) => change({ tags })}
         />
         <CommaListField
           label="Aliases"
+          placeholder="Alternate titles, separated by commas"
           values={data.aliases}
           onChange={(aliases: string[]) => change({ aliases })}
         />
@@ -363,6 +368,7 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
           {note(s, id)?.title} · supporting passage{' '}
           <textarea
             required
+            placeholder="Paste the supporting passage from this note"
             name={id}
             defaultValue={
               c?.stale
@@ -558,6 +564,7 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
   const editing = params.has('edit')
   const raw = editing ? undefined : state.captures.find((x: Capture) => x.id === n.captures[0])
   const links = editing ? [] : related(state, n)
+  const review = state.organizationReviews?.find(item => item.target === n.id)
   return (
     <section className="reader" key={n.id}>
       <header>
@@ -607,6 +614,15 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
                   </Link>
                 ))}
               </div>
+            )}
+            {review && (
+              <NoteOrganization
+                key={review.id}
+                heading="Review organization"
+                n={n}
+                review={review}
+                sourceLink={withCollection('?source')}
+              />
             )}
             <Content n={n} />
             {links.length > 0 && (

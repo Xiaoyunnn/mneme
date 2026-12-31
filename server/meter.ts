@@ -1,6 +1,7 @@
-import { cachedResponse, checkManualRetry, recoverRequest } from './ai-cache'
+import { cachedResponse, checkManualRetry, recoverRequest, reservationGraceMs } from './ai-cache'
 import { IndexTargetChanged, ModelRequestError, ReservationConflict } from './job-errors'
 import { z } from 'zod'
+import { resolution } from '../shared/usage'
 import { allowed, note, type Kind, type Note, type State } from '../shared/core'
 import { env, enabled, hash, type Feature, type Store } from './db'
 import { instructionsFor } from './instructions'
@@ -46,6 +47,34 @@ const maximum = {
 export type Price = { input: number; output: number; cached: number; version: string; model: string }
 type Result = { value: unknown; i: number; c: number; u: number; r: number }
 type Settlement = Omit<Result, 'value'> & { k: string; failed: boolean }
+
+export function unresolvedReservation(
+  row: { at: string; status: string; held: number },
+  cutoff = Date.now() - reservationGraceMs(),
+) {
+  return row.status === 'pending' && row.held > 0 && Date.parse(row.at) <= cutoff
+}
+
+export async function resolveReservation(store: Store, data: unknown) {
+  const { key, outcome, input, cached, output, reasoning } = resolution.parse(data)
+  const { data: row, error } = await store.db
+    .from('ledger')
+    .select('at,status,held')
+    .eq('owner', store.o)
+    .eq('key', key)
+    .maybeSingle()
+  if (error) throw Error('Database unavailable')
+  if (!row || !unresolvedReservation(row)) return false
+  // The ledger key is immutable. settle checks pending again if a worker wins the race.
+  return store.rpc<boolean>('settle', {
+    k: key,
+    i: input,
+    c: cached,
+    u: output,
+    r: reasoning,
+    failed: outcome !== 'settled',
+  })
+}
 
 async function settle(store: Store, usage: Settlement) {
   try {

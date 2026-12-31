@@ -172,7 +172,22 @@ const suggestion = z.object({
   proposal: str,
   quotes: str.array(),
 })
+export const organizationReview = z.object({
+  id,
+  target: id,
+  v: num,
+  epoch: num,
+  flags: z.enum(['title', 'body', 'number', 'code']).array(),
+  changes: draftSchema.pick({ title: true, body: true, folder: true, tags: true, type: true, policy: true }),
+  sources: z.object({ id, v: num }).array(),
+  labels: id.array(),
+  matches: z.object({ id, text: str }).array(),
+  reason: str,
+  notifyCapture: flag,
+})
+export type OrganizationReview = z.infer<typeof organizationReview>
 export const schema = z.object({
+  organizationReviews: organizationReview.array().optional(),
   notes: noteSchema.array(),
   captures: capture.array(),
   extracts: extract.array().optional(),
@@ -350,6 +365,22 @@ export function noteRestriction(s: State, n: Note, index?: Evidence): string | u
 
 export const allowed = (s: State, n?: Note, index?: Evidence): n is Note =>
   !!n && !noteRestriction(s, n, index)
+export function currentOrganization(s: State, review: OrganizationReview, index = evidenceIndex(s)) {
+  const n = index.notes.get(review.target)
+  return (
+    s.prefs.ai &&
+    s.prefs.organize &&
+    review.epoch === s.epoch &&
+    allowed(s, n, index) &&
+    n.v === review.v &&
+    review.sources.every(({ id, v }) => {
+      const source = index.notes.get(id)
+      return allowed(s, source, index) && source.v === v
+    }) &&
+    review.labels.every((id) => allowed(s, index.notes.get(id), index))
+  )
+}
+
 export function indexCandidates(s: State) {
   const index = evidenceIndex(s)
   return s.notes.filter((n: Note) => allowed(s, n, index))
@@ -849,6 +880,10 @@ export function apply(
         !dismissed.has([p.a, p.b].sort().join())
       )
     })
+  }
+  if (s.organizationReviews?.length) {
+    const index = evidenceIndex(s)
+    s.organizationReviews = s.organizationReviews.filter(review => currentOrganization(s, review, index))
   }
   const r = s.session
   if (r) {

@@ -145,7 +145,6 @@ footer,
 small,
 .cardbar a,
 .reader details a,
-.review .stack a,
 aside footer a {
   display: flex;
   align-items: center;
@@ -983,6 +982,14 @@ time,
   margin: 42px auto 60px;
   padding: 0 40px;
 }
+.organization-review {
+  padding: 16px;
+  margin-block: 18px;
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
 .reader details a {
   font-weight: 400;
 }
@@ -1235,7 +1242,7 @@ summary {
 .suggestions > header {
   margin-bottom: 14px;
 }
-.suggestions h2 {
+.suggestions > header h2 {
   margin: 0;
 }
 .suggestion-pager {
@@ -1317,6 +1324,39 @@ summary {
   font-size: 0.9rem;
   line-height: 1.25;
 }
+.organization-drafts .suggestions > header h2 {
+  font-size: 1.125rem;
+  text-wrap: balance;
+}
+.organization-drafts .suggestions ~ .suggestions > header h2 {
+  display: none;
+}
+.organization-drafts .suggestion-pager {
+  margin-left: auto;
+}
+.organization-drafts .suggestions {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 4px;
+}
+.organization-card {
+  margin-bottom: 22px;
+}
+.organization-card strong {
+  display: block;
+  margin-top: 14px;
+  font-size: 0.875rem;
+}
+.organization-card blockquote {
+  margin-top: 6px;
+  max-height: 40svh;
+}
+.organization-card .suggestion-actions {
+  grid-template-columns: repeat(2, 1fr);
+}
+.organization-card .suggestion-actions button {
+  justify-content: center;
+}
 .suggestion-actions .dismiss {
   background: light-dark(#e6e8ea, #414a50);
   color: light-dark(#384248, #f3f5f6);
@@ -1348,6 +1388,16 @@ summary {
 .modal button {
   justify-content: start;
 }
+.delivery-header {
+  margin-top: 28px;
+}
+.delivery-header h2 {
+  margin: 0;
+  font-size: clamp(1rem, 10vw - 1rem, 1.375rem);
+}
+.delivery-header button {
+  flex-shrink: 0;
+}
 .settings input:is([type='time'], [type='date']) {
   min-width: 0;
   max-width: 100%;
@@ -1365,12 +1415,8 @@ summary {
     padding-inline: 4px;
   }
 }
-.link-cleanup label:has([type='checkbox']),
-.settings .trusted-device {
+.link-cleanup label:has([type='checkbox']) {
   align-items: flex-start;
-}
-.trusted-device > input[type='checkbox'] {
-  margin-top: 2px;
 }
 .link-cleanup del {
   display: block;
@@ -1383,7 +1429,7 @@ summary {
   background: var(--card);
   padding-block: 6px;
 }
-.settings button {
+.settings button:where(:not(.suggestions *)) {
   position: relative;
   justify-content: center;
   width: fit-content;
@@ -1396,7 +1442,7 @@ summary {
   color: white;
 }
 /* Keep the tap target at least 44px tall. */
-.settings button::after {
+.settings button:where(:not(.suggestions *))::after {
   content: '';
   position: absolute;
   inset: -5px 0;
@@ -1405,7 +1451,7 @@ summary {
   cursor: not-allowed;
   opacity: 0.62;
 }
-.settings button:enabled:hover {
+.settings button:where(:not(.suggestions *)):enabled:hover {
   background: #0a4844;
 }
 .settings button.soft {
@@ -1415,10 +1461,10 @@ summary {
 .settings button.soft:enabled:hover {
   background: #dbeae1;
 }
-.settings button.danger {
+:is(.settings, .organization-card) button.danger {
   background: #88291b;
 }
-.settings button.danger:enabled:hover {
+:is(.settings, .organization-card) button.danger:enabled:hover {
   background: #6e2016;
 }
 .backup-actions {
@@ -1452,7 +1498,7 @@ summary {
 .note-actions .delete-note {
   color: var(--orange);
 }
-.note-actions > :is(a, button) {
+:is(.note-actions, .review-options) > :is(a, button) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1504,6 +1550,55 @@ form:not(.capture, .stack) {
 }
 .review > header button:last-child {
   margin-right: -12px;
+}
+.review-complete {
+  max-width: 492px;
+  margin: 16px auto 0;
+  padding-bottom: clamp(24px, 5vw, 36px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: 0 12px 36px #11282908;
+}
+.review-complete::before {
+  content: '';
+  display: block;
+  aspect-ratio: 2.25;
+  border-radius: 21px 21px 0 0;
+  background: var(--cream) url('/alpine-lake.png') right center / cover no-repeat;
+}
+.review-complete > svg {
+  width: 60px;
+  height: 60px;
+  margin: -30px auto 16px;
+  padding: 11px;
+  border-radius: 50%;
+  border: 5px solid var(--card);
+  background: var(--primary);
+  color: var(--card);
+  stroke-width: 2.5;
+}
+.review-complete h1 {
+  font-size: clamp(1.625rem, 7.5vw, 2.125rem);
+  margin: 0 12px 6px;
+}
+.review-complete p {
+  color: var(--muted);
+  padding-inline: 16px;
+}
+.completion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 408px;
+  margin: 26px auto 0;
+  padding-inline: 20px;
+}
+.completion-actions > :is(a, button) {
+  flex: 1 0 164px;
+  min-height: 48px;
+  font-size: 0.9375rem;
+  padding-inline: 10px;
 }
 .progress {
   display: flex;
@@ -1963,7 +2058,7 @@ form:not(.capture, .stack) {
 .usage > header :is(h2, button) {
   flex-shrink: 0;
 }
-.usage h3 {
+.usage h3:where(:not(.suggestions *)) {
   font:
     1.125rem Lora,
     serif;
@@ -2090,7 +2185,7 @@ form:not(.capture, .stack) {
   font-weight: bold;
   font-size: 1rem;
 }
-.usage summary {
+.usage summary:where(:not(.suggestions *)) {
   display: list-item;
   list-style: revert;
   font:
@@ -2100,7 +2195,7 @@ form:not(.capture, .stack) {
   margin: 0;
   padding-block: 8px;
 }
-.usage details[open] summary {
+.usage details[open] > summary {
   margin-bottom: 6px;
 }
 .usage progress {

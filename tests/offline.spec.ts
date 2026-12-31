@@ -4,6 +4,9 @@ import { type Note, uid, dispatch, current, apply } from '../shared/core'
 async function signedIn(p: Page, owner: string) {
   await p.addInitScript(
     ({ owner }: { owner: string }) => {
+      // Sign in once so reloads and sign-out exercise the real local session lifecycle.
+      if (sessionStorage.getItem('test-session')) return
+      sessionStorage.setItem('test-session', owner)
       localStorage.setItem(
         'sb-127-auth-token',
         JSON.stringify({
@@ -13,7 +16,6 @@ async function signedIn(p: Page, owner: string) {
           user: { id: owner, user_metadata: { full_name: 'Local Test' } },
         }),
       )
-      localStorage.setItem('trusted:' + owner, '1')
     },
     { owner },
   )
@@ -110,6 +112,10 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   const month = p.locator('.usage-budget').filter({ hasText: 'This month' })
   await expect(month).toContainText('$0.0065 spent')
   await expect(p.locator('.settings.stack')).toHaveCSS('gap', '8px')
+  await expect(p.getByRole('checkbox', { name: /Trusted device/ })).toHaveCount(0)
+  await expect(p.getByText(/Cache expiry|No AI requests or library changes/)).toHaveCount(0)
+  await expect(p.locator('.usage-costs')).toBeHidden()
+  await p.getByText('Cost by feature and model').click()
   const cost = p.getByRole('row', { name: /Ask Mneme Terra/ })
   await expect(cost).toContainText('$0.0065')
   await p.getByText('Daily trend').click()
@@ -164,6 +170,19 @@ test('production shell, offline edits, concurrent Telegram grade and ledger', as
   await expect.poll(() => s.notes.filter((n: Note) => n.folder === 'Markets').length).toEqual(6)
   expect(s.events).toHaveLength(1)
   await expect(p.getByRole('status')).toContainText('Conflict')
+
+  await p.route('**/auth/v1/logout**', route => route.fulfill({ status: 204 }))
+  await p.goto('http://127.0.0.1:5175/settings')
+  const signOut = p.getByRole('button', { name: 'Sign out' })
+  const hasCache = async () =>
+    JSON.stringify(await context.storageState({ indexedDB: true })).includes('mneme:' + owner)
+  p.once('dialog', (dialog: Dialog) => dialog.dismiss())
+  await signOut.click()
+  expect(await hasCache()).toBe(true)
+  p.once('dialog', (dialog: Dialog) => dialog.accept())
+  await signOut.click()
+  await expect(p.getByText('Continue with Google')).toBeVisible()
+  expect(await hasCache()).toBe(false)
 })
 
 function usage(jobs: object[]) {
@@ -172,6 +191,117 @@ function usage(jobs: object[]) {
 
 test.describe('Settings requests', () => {
   test.use({ serviceWorkers: 'block' })
+  test('one explicit save syncs all preference edits and preserves unrelated updates', async ({
+    page: p,
+  }: { page: Page }) => {
+    await signedIn(p, uid())
+    let s = seed()
+    let writes = 0
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'usage') return route.fulfill({ json: usage([]) })
+      expect(action).toBe('sync')
+      if (data) {
+        expect(data.action.op).toBe('prefs')
+        writes++
+        s = apply(s, data)
+      }
+      return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+    })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const save = p.getByRole('button', { name: 'Save changes' })
+    await expect(save).toBeDisabled()
+    await p.getByLabel('Daily cards').fill('9')
+    await p.getByLabel('Delivery time').fill('12:30')
+    await p.getByLabel('Telegram access').check()
+    await p.getByLabel('Question language').fill('中文')
+    await p.getByLabel('Extract PDF text').check()
+    await p.getByLabel('Excluded collections').fill(' Trading, 研究 ')
+    await p.getByLabel('Enable AI', { exact: true }).check()
+    await p.getByLabel('Monthly USD').fill('8.75')
+    await p.getByLabel('Daily USD').fill('12')
+    await save.click()
+    await expect(p.getByLabel('Daily USD')).toBeFocused()
+    s.prefs.folders = ['New folder']
+    await p.getByRole('button', { name: /Sync now/ }).click()
+    await expect(p.getByRole('button', { name: /Sync now/ })).toBeEnabled()
+    expect(writes).toBe(0)
+    await p.getByLabel('Daily USD').fill('0.75')
+    await save.click()
+    await expect(p.getByText('Settings saved', { exact: true })).toBeVisible()
+    await expect(save).toBeDisabled()
+    expect(writes).toBe(1)
+    expect(s.prefs).toMatchObject({
+      limit: 9, time: '12:30', telegram: true, language: '中文', pdfExtract: true,
+      blocked: ['Trading', '研究'], ai: true, monthly: 8.75, daily: 0.75, folders: ['New folder'],
+    })
+  })
+
+  test('Resolve reservation requires verified counts and reloads usage after settlement', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
+    await signedIn(p, uid())
+    const row = {
+      reservation: 'attempt-1',
+      at: new Date(Date.now() - 600000).toISOString(),
+      feature: 'ask',
+      version: 'test',
+      attempt: 0,
+      status: 'pending',
+      held: 12000000,
+      input: 0,
+      output: 0,
+      cached: 0,
+      spent: 0,
+    }
+    let calls = 0
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'sync') return route.fulfill({ json: { state: seed(), zone: 'Asia/Singapore' } })
+      if (action === 'usage')
+        return route.fulfill({ json: { ...usage([]), rows: calls < 2 ? [row] : [] } })
+      expect(action).toBe('resolveReservation')
+      expect(data).toEqual({
+        key: row.reservation,
+        outcome: 'settled',
+        input: 12,
+        cached: 3,
+        output: 4,
+        reasoning: 1,
+      })
+      calls++
+      if (calls === 1) return route.fulfill({ status: 503, json: { error: 'Test unavailable' } })
+      return route.fulfill({ json: true })
+    })
+    await p.setViewportSize({ width: 320, height: 844 })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const usagePanel = p.getByRole('region', { name: 'AI usage' })
+    await usagePanel.getByText('Unresolved reservations (1)').click()
+    const holds = usagePanel.locator('details').filter({ hasText: 'Unresolved reservations' })
+    const open = holds.getByRole('button', { name: 'Resolve reservation' })
+    await open.click()
+    const confirm = holds.getByRole('button', { name: 'Confirm resolution' })
+    await expect(confirm).toBeDisabled()
+    await holds.getByText('Cancel').click()
+    expect(calls).toBe(0)
+    await open.click()
+    await holds.getByLabel('Verified provider outcome').selectOption('settled')
+    await holds.getByLabel('Total input').fill('12')
+    await holds.getByLabel('Total output').fill('4')
+    await holds.getByLabel('Reasoning').fill('1')
+    await holds.getByLabel('Cached input').fill('13')
+    await expect(confirm).toBeDisabled()
+    await holds.getByLabel('Cached input').fill('3')
+    await confirm.click()
+    await expect(p.locator('.notice')).toContainText('Test unavailable')
+    await confirm.click()
+    await expect(holds).toHaveCount(0)
+    await expect(usagePanel).toContainText('Reservation resolved')
+    expect(calls).toBe(2)
+  })
+
   test('Retry countdown uses server time and enables processing only when work is due', async ({
     page: p,
   }: {
@@ -482,6 +612,88 @@ test.describe('Reader organization', () => {
     expect(s.notes[0].links).toContain(second.id)
     expect(s.notes[0].body).toBe(n.body + '\n\n' + proposal)
     expect(s.notes[1].status).toBe('archived')
+  })
+
+  test('Compare flagged organization with the original before approval or retry', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
+    await signedIn(p, uid())
+    const s = seed()
+    const n = s.notes[0]
+    s.prefs.ai = s.prefs.organize = true
+    const capture = s.captures.find((c) => c.id === n.captures[0])!
+    capture.raw = '原始记录 50%'
+    n.body = 'Updated note 45%'
+    const review = {
+      id: uid(),
+      target: n.id,
+      epoch: s.epoch,
+      v: n.v,
+      changes: { ...n, title: 'Updated title', body: 'Proposed 40%' },
+      flags: ['number'] as 'number'[],
+      sources: [],
+      labels: [],
+      matches: [],
+      reason: '',
+      notifyCapture: false,
+    }
+    s.organizationReviews = [review]
+    const decisions: string[] = []
+    let refreshed = false
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'usage') {
+        refreshed = true
+        return route.fulfill({
+          json: { ...usage([]), reviewIds: s.organizationReviews?.map((r) => r.id) },
+        })
+      }
+      if (action === 'sync') {
+        const state = refreshed ? s : { ...s, organizationReviews: [] }
+        return route.fulfill({ json: { state, zone: 'Asia/Singapore' } })
+      }
+      expect(action).toBe('reviewOrganization')
+      expect(data).toEqual({ id: review.id, decision: decisions.length ? 'approve' : 'retry' })
+      decisions.push(data.decision)
+      s.organizationReviews = []
+      if (data.decision === 'approve') n.body = review.changes.body
+      return route.fulfill({ json: true })
+    })
+    await p.setViewportSize({ width: 360, height: 844 })
+    await p.goto('http://127.0.0.1:5175/settings')
+    await p.getByLabel('Question language').fill('中文')
+    await expect(p).toHaveURL(/\/settings$/)
+    const panel = p.getByRole('region', { name: 'Organization drafts awaiting review' })
+    const shown = panel.locator('blockquote').first()
+    await expect(panel).toContainText('1 of 3')
+    await expect(shown).toHaveText(review.changes.body)
+    for (const text of [capture.raw, n.body, review.changes.body]) {
+      await panel.getByRole('button', { name: 'Next version' }).click()
+      await expect(shown).toHaveText(text)
+    }
+    expect(decisions).toEqual([])
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    const retry = panel.getByRole('button', { name: 'Disapprove and retry' })
+    p.once('dialog', (d: Dialog) => d.dismiss())
+    await retry.click()
+    expect(decisions).toEqual([])
+    p.once('dialog', (d: Dialog) => d.accept())
+    await retry.click()
+    await expect(panel).toHaveCount(0)
+    await expect(p).toHaveURL(/\/settings$/)
+    await expect(p.getByLabel('Question language')).toHaveValue('中文')
+    expect(n.body).toBe('Updated note 45%')
+    review.id = uid()
+    s.organizationReviews = [review]
+    await p.getByRole('button', { name: 'Refresh' }).click()
+    await panel.getByRole('button', { name: 'Approve organization' }).click()
+    await expect(panel).toHaveCount(0)
+    await expect(p).toHaveURL(/\/settings$/)
+    await expect(p.getByLabel('Question language')).toHaveValue('中文')
+    expect(n.body).toBe('Proposed 40%')
+    expect(decisions).toEqual(['retry', 'approve'])
   })
 
   test('Organize waits for the merged note to sync', async ({ page: p }: { page: Page }) => {

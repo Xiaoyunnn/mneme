@@ -20,7 +20,7 @@ import { prepare } from '../scripts/initial-import'
 import { article } from '../server/extract/web'
 import { readPdf } from '../server/extract/pdf'
 import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
-import { chunks, manualOrganizationRetry, processAI, type AIJob } from '../server/ai'
+import { chunks, decideOrganization, manualOrganizationRetry, processAI, type AIJob } from '../server/ai'
 import { meter, type Provider, routes, vector } from '../server/meter'
 import { EmbeddingConflict, IndexTargetChanged, jobError } from '../server/job-errors'
 import { drain } from '../server/jobs'
@@ -1001,7 +1001,7 @@ test('Organize allows suggested counts and section counts to be rephrased', asyn
   }
 })
 
-test('Organize rejects changed values, currencies, percentages and measurements', async () => {
+test('Organize flags changed values, currencies, percentages and measurements for review', async () => {
   for (const [original, markdown] of [
     ['可准备 2–3 个案例说明节省了 30%。', '可准备几个案例说明节省了 20%。'],
     ['必须准备 3 个案例。', '必须准备案例。'],
@@ -1020,67 +1020,91 @@ test('Organize rejects changed values, currencies, percentages and measurements'
     const { s, source, organized, task } = wikiFixture()
     source.body = original
     const f = fixture(s)
-    await assert.rejects(processAI(f.store, task, provider({ ...organized, markdown })), /number/)
-    assert.equal(f.state.notes[0].body, original)
+    await processAI(f.store, task, provider({ ...organized, markdown }))
+    const [review] = f.state.organizationReviews!
+    assert.deepEqual(review.flags, ['number'])
+    assert.equal(review.changes.body, markdown)
+    assert.deepEqual(f.state.notes[0], source)
+    assert.equal(f.work.length, 0)
   }
 })
 
-test('Rejected organization identifies the failed check without saving or logging evidence', async () => {
-  for (const reason of ['title', 'body', 'code', 'number']) {
+test('Organization flags leave originals untouched, with safe fallbacks for empty fields', async () => {
+  for (const reason of ['title', 'body', 'code', 'number'] as const) {
     const { s, source, organized, task } = wikiFixture()
     const f = fixture(s)
     if (reason === 'title') organized.title = ' '
     if (reason === 'body') organized.markdown = ''
     if (reason === 'code') source.body += '\n\n```js\nsecret()\n```'
     if (reason === 'number') organized.markdown = 'Expires after 160 seconds.'
-    await assert.rejects(processAI(f.store, task, provider(organized)), (error: unknown) => {
-      assert.match(jobError(error), new RegExp(reason))
-      assert.doesNotMatch(jobError(error), /secret|60|缓存/)
-      return true
-    })
+    await processAI(f.store, task, provider(organized))
+    const [review] = f.state.organizationReviews!
+    assert(review.flags.includes(reason))
     assert.deepEqual(f.state.notes[0], source)
     assert.equal(f.work.length, 0)
+    if (reason === 'title') assert.equal(review.changes.title, source.title)
+    if (reason === 'body') assert.equal(review.changes.body, source.body)
+    const work: Work[] = []
+    const approved = decideOrganization(f.state, review.id, 'approve', work)!
+    assert.equal(approved.organizationReviews?.length, 0)
+    assert.equal(approved.notes[0].v, source.v + 1)
+    assert.equal(approved.notes[0].body, review.changes.body)
+    assert.deepEqual(approved.captures, s.captures)
+    assert.equal(work[0].kind, 'ai')
+    assert.equal(decideOrganization(approved, review.id, 'approve', []), undefined)
   }
 })
 
-test('Organize retries a rejected draft with distinct metered requests and saves only the valid result', async () => {
-  const { s, task, organized } = wikiFixture()
+test('Flagged organization finishes once and only retries after explicit disapproval', async () => {
+  const { s, task, organized, source } = wikiFixture()
   const f = fixture(s)
   const queue = [{ kind: 'ai', key: 'organize', claim_id: uid(), tries: 1, payload: task }]
   const states: string[] = []
   const worker = {
     ...f.store,
-    rpc: async (fn: string, args: { patch: { status?: string; payload: AIJob } }) => {
+    rpc: async (fn: string, args: { patch: { status?: string } }) => {
       if (fn === 'claim') return queue.splice(0)
       if (fn !== 'update_job') return f.store.rpc(fn, args)
-      const { status, payload } = args.patch
-      if (status) states.push(status)
-      if (status === 'ready') {
-        assert.equal(f.state.notes[0].v, 1)
-        queue.push({ kind: 'ai', key: 'organize', claim_id: uid(), tries: states.length + 1, payload })
-      }
+      if (args.patch.status) states.push(args.patch.status)
       return true
     },
   } as unknown as Store
-  const repairs: unknown[] = []
-  await drain(worker, 4, async (body, embedding) => {
-    const request = body as { messages: { content: string }[] }
-    const { repair } = JSON.parse(request.messages[1].content)
-    repairs.push(repair)
-    return provider(repair?.conservative ? organized : { ...organized, markdown: 'Expires soon.' })(
-      body,
-      embedding,
-    )
-  })
-  assert.deepEqual(repairs, [
-    undefined,
-    { reason: 'number', conservative: false },
-    { reason: 'number', conservative: true },
-  ])
-  assert.deepEqual(states, ['ready', 'ready', 'done'])
-  assert.equal(new Set(f.reservations.map((r) => (r as { k?: string }).k)).size, 3)
-  assert.equal(f.settled, 3)
+  await drain(worker, 4, provider({ ...organized, markdown: 'Expires soon.' }))
+  assert.deepEqual(states, ['done'])
+  assert.equal(f.settled, 1)
+  assert.equal(f.state.notes[0].v, 1)
+  const [review] = f.state.organizationReviews!
+  await processAI(f.store, task, provider(organized))
+  assert.equal(f.settled, 1)
+  const jobs: Work[] = []
+  const retry = decideOrganization(f.state, review.id, 'retry', jobs)!
+  assert.deepEqual(retry.notes[0], source)
+  assert.equal(retry.organizationReviews?.length, 0)
+  assert.equal(decideOrganization(retry, review.id, 'retry', jobs), undefined)
+  assert.equal(jobs.length, 1)
+  assert.notEqual(jobs[0].key, job(s, 'organize', [source]).key)
+  const payload = jobs[0].payload as AIJob
+  assert.deepEqual(payload.repair, { reason: 'number', conservative: true })
+  assert(await f.store.commit(2, retry))
+  await processAI(f.store, payload, provider(organized))
+  assert.equal(f.settled, 2)
   assert.equal(f.state.notes[0].v, 2)
+  assert.equal(f.state.notes[0].title, organized.title)
+})
+
+test('A changed version or revoked permission invalidates the organization draft', async () => {
+  const { s, task, organized, source } = wikiFixture()
+  const f = fixture(s)
+  await processAI(f.store, task, provider({ ...organized, markdown: 'Expires soon.' }))
+  const [review] = f.state.organizationReviews!
+  const edited = dispatch(f.state, { op: 'save', id: source.id, v: source.v, data: draft('变更') })
+  const revoked = dispatch(f.state, { op: 'prefs', data: { ...s.prefs, organize: false } })
+  for (const changed of [edited, revoked]) {
+    assert.equal(changed.organizationReviews?.length, 0)
+    changed.organizationReviews = [review]
+    assert.equal(decideOrganization(changed, review.id, 'approve', []), undefined)
+    assert.equal(decideOrganization(changed, review.id, 'retry', []), undefined)
+  }
 })
 
 function mergedOrganization() {
