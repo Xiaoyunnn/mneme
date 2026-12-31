@@ -224,6 +224,7 @@ export function callback(s: State, data: string) {
   const c = current(s),
     r = s.session
   if (!c || !r || session !== r.id || +pos !== r.pos || +v !== c.v) throw Error('Stale button')
+  if (action === 'learn') return change(s, { op: 'learn', session, id: c.id, v: c.v })
   if (action === 'rate') return change(s, { op: 'grade', session, id: c.id, v: c.v, rating: +arg })
   return s
 }
@@ -468,11 +469,17 @@ export async function deliver(
     r = s.session
   if (!c || !r) return p.date ? undefined : say('All caught up.')
   const token = ':' + r.id + ':' + r.pos + ':' + c.v
+  if (p.callback?.startsWith('learned?:'))
+    return say(
+      'Mark this card as learned? It will leave daily review and extra practice. You can resume it from the source note.',
+      new InlineKeyboard().text('Mark as learned', 'learn' + token).text('Cancel', 'show' + token),
+    )
   if (p.cmd === 'answer' || p.callback?.startsWith('show:')) {
     const keys = new InlineKeyboard()
     previews(c).forEach((x: ReturnType<typeof previews>[number], i: number) =>
       keys.text(grades[i] + ' · ' + x.label, 'rate' + token + ':' + (i + 1)).row(),
     )
+    keys.text('Mark as learned', 'learned?' + token)
     await say(
       c.answer + '\n' + c.sources.map((x: CardSource) => link('/library/' + x.id)).join('\n'),
       keys,

@@ -32,6 +32,51 @@ test('Ask displays the advanced model from sync', async ({ page }: { page: Page 
   await expect(page.getByText('Advanced · example-reasoner', { exact: true })).toBeVisible()
 })
 
+test('Ask links inline citations to passages and saves the question', async ({ page }: { page: Page }) => {
+  await signedIn(page, uid())
+  const state = seed()
+  state.prefs.ai = state.prefs.ask = true
+  const q = 'Why is daily volume higher?'
+  const hits = [
+    { id: state.notes[0].id, text: state.notes[0].body.split('> ')[1] },
+    { id: state.notes[7].id, text: state.notes[7].body },
+  ]
+  const answer =
+    'The cause is still open. Intraday bars and time & sales agree at 737,362, but the daily bar shows 1,925,420.[1] Check whether both sources use the same session boundaries.[2]'
+  await page.route('**/api/mneme', async (route: Route) => {
+    const { action, data } = route.request().postDataJSON()
+    if (action === 'ask') {
+      expect(data).toMatchObject({ q, advanced: true })
+      return route.fulfill({ json: { answer, hits } })
+    }
+    return route.fulfill({ json: { state: data ? apply(state, data) : state, zone: 'Asia/Singapore' } })
+  })
+  await page.setViewportSize({ width: 420, height: 850 })
+  await page.goto('http://127.0.0.1:5175/ask')
+  const input = page.getByLabel('Ask about your notes')
+  const background = await input.evaluate((el: HTMLElement) => getComputedStyle(el).backgroundColor)
+  await input.fill(q)
+  await expect(input).toHaveCSS('background-color', background)
+  await expect(input).toHaveCSS('outline-style', 'none')
+  await expect(input).toHaveCSS('border-width', '0px')
+  await page.getByLabel('Advanced').check()
+  const ask = page.getByRole('button', { name: 'Ask', exact: true })
+  await expect(ask.locator('svg')).toHaveCount(0)
+  await ask.click()
+  await expect(page.locator('.ask-answer strong')).toHaveText(['737,362', '1,925,420'])
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(page.locator('.ask-sources li')).toHaveCount(2)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await page.getByRole('link', { name: 'Source 2', exact: true }).click()
+  await expect(page.locator('#source-2:target')).toBeInViewport()
+  await page.getByRole('button', { name: 'Save as open question' }).click()
+  await expect(page.getByRole('button', { name: 'Saved as open question' })).toBeDisabled()
+  await page.locator('#source-2').click()
+  await expect(page.locator('.reader h1').first()).toHaveText(state.notes[7].title)
+})
+
 test('production shell, offline edits, concurrent Telegram grade and ledger', async ({
   page: p,
   context,

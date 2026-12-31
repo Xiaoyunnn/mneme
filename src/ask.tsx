@@ -1,26 +1,98 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { ArrowUpRight, BookmarkPlus, Check, Sparkles } from 'lucide-react'
 import { active, draft, uid, matches, note } from '../shared/core'
 import { state as s, advancedModel, api, send } from './store'
 import { title, url } from './ui'
 import { Checkbox } from './components/ui/fields'
+
+type Answer = { answer: string; hits: { id: string; text: string }[] }
+
+function Results({ question, answer, hits }: Answer & { question: string }) {
+  const [saved, setSaved] = useState(false)
+  // Retain the original passage numbers even if a source is no longer available.
+  const sources = hits.flatMap(({ id, text }, index) => {
+    const n = note(s, id)
+    return n && active(n) ? [{ n, text, number: index + 1 }] : []
+  })
+  const status = /^(Matching passages ·|Insufficient evidence\.)/.test(answer)
+  return (
+    <>
+      <article className="ask-answer" aria-live="polite">
+        {!status && (
+          <header>
+            <Sparkles aria-hidden="true" /> Answer
+          </header>
+        )}
+        <p>
+          {answer.split(/(\[\d+\]|\*\*[^*\n]+\*\*|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b)/g).map((part, i) => {
+            if (i % 2 === 0) return part
+            if (!part.startsWith('['))
+              return <strong key={i}>{part.startsWith('**') ? part.slice(2, -2) : part}</strong>
+            const number = Number(part.slice(1, -1))
+            return sources.some((source) => source.number === number) ? (
+              <a key={i} href={'#source-' + number} aria-label={'Source ' + number}>
+                {number}
+              </a>
+            ) : (
+              part
+            )
+          })}
+        </p>
+      </article>
+      {sources.length > 0 && (
+        <section className="ask-sources" aria-labelledby="ask-sources">
+          <h2 id="ask-sources">
+            Sources <span>{sources.length}</span>
+          </h2>
+          <ol>
+            {sources.map(({ n, text, number }) => (
+              <li key={number}>
+                <Link id={'source-' + number} to={url(n)}>
+                  <span>{number}</span>
+                  {title(n)}
+                  <ArrowUpRight aria-hidden="true" />
+                </Link>
+                <p>{text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      <button
+        className="ask-save"
+        disabled={saved}
+        onClick={() =>
+          send({ op: 'save', id: uid(), v: 0, data: { ...draft(question), type: 'Open question' } }, () =>
+            setSaved(true),
+          )
+        }
+      >
+        {saved ? <Check aria-hidden="true" /> : <BookmarkPlus aria-hidden="true" />}
+        {saved ? 'Saved as open question' : 'Save as open question'}
+      </button>
+    </>
+  )
+}
 
 export default function Ask() {
   const [params] = useSearchParams()
   const [q, set] = useState(''),
     [advanced, toggle] = useState(false),
     [loading, wait] = useState(false)
-  const [result, show] = useState<{ answer: string; hits: { id: string; text: string }[] }>()
+  const [result, show] = useState<Answer>()
   return (
-    <main className="page stack">
+    <main className="page ask">
       <h1>Ask Mneme</h1>
       <form
+        className="stack"
         onSubmit={async (e: React.SubmitEvent<HTMLFormElement>) => {
           e.preventDefault()
-          if (loading) return
+          if (loading || !q.trim()) return
           wait(true)
+          show(undefined)
           try {
-            show(await api('ask', { q, advanced, id: params.get('note') }))
+            show(await api<Answer>('ask', { q, advanced, id: params.get('note') }))
           } catch {
             const hits = []
             for (const n of s.notes) {
@@ -36,48 +108,31 @@ export default function Ask() {
       >
         <input
           required
+          readOnly={loading}
+          aria-label="Ask about your notes"
           placeholder="Ask about your notes…"
           value={q}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => set(e.target.value)}
+          onChange={(e) => {
+            set(e.target.value)
+            show(undefined)
+          }}
         />
-        {s.prefs.ai && s.prefs.ask ? (
-          <Checkbox
-            label={advancedModel ? `Advanced · ${advancedModel}` : 'Advanced'}
-            checked={advanced}
-            onChange={toggle}
-          />
-        ) : (
-          <p>AI is off. Search returns matching passages.</p>
-        )}
-        <button className="primary" aria-busy={loading} disabled={loading}>
-          Ask
-        </button>
-      </form>
-      {result && (
-        <>
-          <p>{result.answer}</p>
-          {result.hits.map((x: { id: string; text: string }, i: number) => {
-            const n = note(s, x.id)
-            return (
-              n && (
-                <section key={i}>
-                  <Link to={url(n)}>
-                    [{i + 1}] {title(n)}
-                  </Link>
-                  {x.text}
-                </section>
-              )
-            )
-          })}
-          <button
-            onClick={() =>
-              send({ op: 'save', id: uid(), v: 0, data: { ...draft(q), type: 'Open question' } })
-            }
-          >
-            Save open question
+        <div className="ask-controls">
+          {s.prefs.ai && s.prefs.ask ? (
+            <Checkbox
+              label={advancedModel ? `Advanced · ${advancedModel}` : 'Advanced'}
+              checked={advanced}
+              onChange={toggle}
+            />
+          ) : (
+            <p>AI is off. Search returns matching passages.</p>
+          )}
+          <button className="primary" aria-busy={loading} disabled={loading}>
+            Ask
           </button>
-        </>
-      )}
+        </div>
+      </form>
+      {result && <Results question={q} {...result} />}
     </main>
   )
 }

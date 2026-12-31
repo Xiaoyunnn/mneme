@@ -68,7 +68,8 @@ export function Review() {
 function ReviewComplete() {
   const session = s.session!
   const count = session.queue.length
-  const reviewed = s.events.filter((event) => event.session === session.id).length
+  const learned = s.cards.filter((card) => card.learnedIn === session.id).length
+  const reviewed = learned + s.events.filter((event) => event.session === session.id).length
   const index = evidenceIndex(s)
   const canPractice = s.cards.some((card) => eligible(s, card, index))
   return (
@@ -84,6 +85,7 @@ function ReviewComplete() {
               ? `You reviewed ${count} ${count === 1 ? 'card' : 'cards'}.`
               : `You reviewed ${reviewed} of ${count} cards.`}
       </p>
+      {learned > 0 && <p>Marked {learned} {learned === 1 ? 'card' : 'cards'} as learned.</p>}
       <div className="completion-actions">
         <Link className="primary" to="/">
           Back to Today
@@ -103,7 +105,8 @@ let returnTo = ''
 function Question({ c }: { c: Card }) {
   const [shown, reveal] = useState(returnTo === c.id + ':' + c.v),
     [text, set] = useState(''),
-    [feedback, report] = useState('')
+    [feedback, report] = useState(''),
+    [confirming, confirmLearned] = useState(false)
   const lock = useRef(false)
   function grade(rating: number) {
     returnTo = ''
@@ -178,9 +181,36 @@ function Question({ c }: { c: Card }) {
           </div>
         </>
       )}
-      <button className="skip" onClick={() => grade(0)}>
-        Skip for now
-      </button>
+      <div className="review-actions">
+        <button className="skip" onClick={() => grade(0)}>
+          Skip for now
+        </button>
+        {shown && <button onClick={() => confirmLearned(true)}>Mark as learned</button>}
+      </div>
+      <Modal
+        className="review-options"
+        title="Mark as learned?"
+        open={confirming}
+        onClose={() => confirmLearned(false)}
+      >
+        <p>
+          This card will leave daily review and extra practice. Your note and review history stay
+          saved. You can resume the card from the note’s review cards.
+        </p>
+        <button
+          className="primary"
+          onClick={() => {
+            if (lock.current) return
+            lock.current = true
+            returnTo = ''
+            if (!send({ op: 'learn', session: s.session!.id, id: c.id, v: c.v })) lock.current = false
+            window.scrollTo(0, 0)
+          }}
+        >
+          Mark as learned
+        </button>
+        <button onClick={() => confirmLearned(false)}>Cancel</button>
+      </Modal>
     </>
   )
 }

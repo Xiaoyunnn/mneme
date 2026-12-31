@@ -1,7 +1,16 @@
 import { applyLinkEdits, cleanLinks, linkEdits, linkIndex, normalize, type LinkEdit } from './links'
 export { normalize } from './links'
 import { z } from 'zod'
-import { createEmptyCard, fsrs } from 'ts-fsrs'
+import { dateChrono, defineScheduler, Rating, State as CardState } from 'ts-fsrs'
+import {
+  schedulerDesiredRetentionMiddleware,
+  schedulerLearningStepsMiddleware,
+  schedulerMaximumIntervalMiddleware,
+  schedulerMonotonicIntervalMiddleware,
+  schedulerScheduledDaysMiddleware,
+  schedulerStatsMiddleware,
+} from 'ts-fsrs/middlewares'
+import { FSRS6Model, FSRS6_DEFAULT_WEIGHTS } from 'ts-fsrs/models/fsrs-6'
 
 export const kinds = [
   'Knowledge',
@@ -98,6 +107,7 @@ const cardSchema = cardInput.extend({
   v: num,
   generated: flag,
   suspended: flag,
+  learnedIn: id.optional(),
   stale: flag,
   memory: memory.optional(),
 })
@@ -313,6 +323,7 @@ export const operation = z.discriminatedUnion('op', [
   z.object({ op: z.literal('card'), id, v: num, data: cardInput }),
   z.object({ op: z.literal('suspend'), id, v: num, value: flag }),
   z.object({ op: z.literal('start'), id, extra: flag }),
+  z.object({ op: z.literal('learn'), id, v: num, session: id }),
   z.object({ op: z.literal('grade'), id, v: num, session: id, rating: num.min(0).max(4) }),
   z.object({ op: z.literal('prefs'), data: settings }),
   z.object({ op: z.literal('random'), id }),
@@ -510,21 +521,81 @@ export function pending(s: State, now: number = Date.now(), tz?: string) {
   return queue.filter((id: string) => ready.has(id))
 }
 export const grades = ['Again', 'Hard', 'Good', 'Easy']
-const scheduler = fsrs({ enable_fuzz: false })
+// Keep scheduling synchronous for offline operations and retain the FSRS-6 memory model.
+const scheduler = defineScheduler({ model: FSRS6Model, chrono: dateChrono })
+  .use(
+    schedulerDesiredRetentionMiddleware,
+    schedulerStatsMiddleware,
+    schedulerScheduledDaysMiddleware,
+    schedulerLearningStepsMiddleware,
+    schedulerMaximumIntervalMiddleware,
+    schedulerMonotonicIntervalMiddleware,
+  )
+  .create({
+    config: {
+      weights: FSRS6_DEFAULT_WEIGHTS,
+      desiredRetention: 0.9,
+      fractionalDays: false,
+      enableShortTerm: true,
+      numRelearningSteps: 1,
+      learningSteps: ['1m'],
+      relearningSteps: ['1m'],
+    },
+  })
+const scheduleStatus = {
+  [CardState.New]: 'new',
+  [CardState.Learning]: 'learning',
+  [CardState.Review]: 'review',
+  [CardState.Relearning]: 'learning',
+} as const
+const initialDays = { [Rating.Hard]: 1, [Rating.Good]: 2, [Rating.Easy]: 4 }
 export function previews(c: Card, now: number = Date.now()) {
-  const data = c.memory
+  const at = new Date(now)
+  const m = c.memory
+  // Map the versioned vault format at the scheduler boundary, including old offline cards.
+  const data = m
     ? {
-        ...c.memory,
-        state: c.memory.state as 0 | 1 | 2 | 3,
-        due: new Date(c.memory.due),
-        last_review: c.memory.last_review ? new Date(c.memory.last_review) : undefined,
+        scheduleStatus: scheduleStatus[m.state as CardState],
+        state: m.state as CardState,
+        stability: m.stability,
+        difficulty: m.difficulty,
+        dueAt: new Date(m.due),
+        lastReviewAt: m.last_review ? new Date(m.last_review) : null,
+        scheduledDays: m.scheduled_days,
+        learningStep: m.learning_steps,
+        reps: m.reps,
+        lapses: m.lapses,
       }
-    : createEmptyCard(new Date(now))
-  return ([1, 2, 3, 4] as const).map((i: 1 | 2 | 3 | 4) => {
-    const next = scheduler.next(data, new Date(now), i)
-    const mins = Math.max(1, Math.round((next.card.due.getTime() - now) / 60000))
+    : scheduler.newCard({ now: at })
+  return Array.from(scheduler.preview({ card: data, now: at }), ({ grade, card: next, revlog }) => {
+    const again = grade === Rating.Again
+    const days = again
+      ? 0
+      : Math.max(initialDays[grade], data.state === CardState.Review ? next.scheduledDays : 0)
+    const card = {
+      due: again ? next.dueAt : new Date(now + days * 86400000),
+      stability: next.stability,
+      difficulty: next.difficulty,
+      scheduled_days: days,
+      reps: next.reps,
+      lapses: next.lapses,
+      learning_steps: again ? next.learningStep : 0,
+      state: again ? next.state : CardState.Review,
+      last_review: next.lastReviewAt,
+    }
+    const mins = Math.max(1, Math.round((card.due.getTime() - now) / 60000))
     return {
-      ...next,
+      card,
+      log: {
+        rating: grade,
+        state: revlog.state,
+        due: revlog.lastReviewAt ?? revlog.dueAt,
+        stability: revlog.stability,
+        difficulty: revlog.difficulty,
+        scheduled_days: revlog.scheduledDays,
+        learning_steps: revlog.learningStep,
+        review: revlog.reviewTime,
+      },
       label:
         mins < 60
           ? mins + ' min'
@@ -844,8 +915,10 @@ export function apply(
       }
       check(eligible(s, next), 'Check source permissions, passages and review policy')
       check(new Set(next.sources.map((x: CardSource) => x.id)).size === next.sources.length)
-      if (c) Object.assign(c, next)
-      else {
+      if (c) {
+        if (c.learnedIn) next.suspended = true
+        Object.assign(c, next)
+      } else {
         s.cards.push(next)
         if (next.generated) s.generated.push(next.type)
       }
@@ -854,6 +927,7 @@ export function apply(
     case 'suspend':
       check(c && a.v === c.v)
       c.suspended = a.value
+      if (!a.value) delete c.learnedIn
       c.v++
       break
     case 'start': {
@@ -862,13 +936,18 @@ export function apply(
       s.session = { date, id: a.id, queue: select(s, now, a.extra), pos: 0, extra: a.extra }
       break
     }
+    case 'learn':
     case 'grade': {
       const r = s.session
       check(
         r && r.id === a.session && c && current(s) === c && a.v === c.v,
         'Review already advanced or source changed',
       )
-      if (a.rating) {
+      if (a.op === 'learn') {
+        c.learnedIn = r.id
+        c.suspended = true
+        c.v++
+      } else if (a.rating) {
         const p = previews(c, now)[a.rating - 1]
         c.memory = memory.parse(JSON.parse(JSON.stringify(p.card)))
         c.v++

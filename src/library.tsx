@@ -515,7 +515,8 @@ function Evidence({ n }: { n: Note }) {
           <>
             {cards.map((c: Card) => (
               <button key={c.id} onClick={() => set(c)}>
-                {c.stale ? 'Needs revision · ' : c.suspended ? 'Suspended · ' : ''}
+                {c.stale && 'Needs revision · '}
+                {c.learnedIn ? 'Learned · ' : c.suspended ? 'Suspended · ' : ''}
                 {c.question}
               </button>
             ))}

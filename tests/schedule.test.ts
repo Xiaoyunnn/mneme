@@ -62,6 +62,101 @@ test('Singapore morning, quiet day, duplicate dispatch and offline replay', () =
   assert.deepEqual(randomNote(after, now, s.notes[0].id) !== s.notes[0], true)
   assert.equal(previews(c).length, 4)
 })
+test('learning intervals match saved due dates and allow later FSRS growth', () => {
+  const session = dispatch(seed(now), { op: 'start', id: uid(), extra: false }, now)
+  const card = current(session)!
+  const options = previews(card, now)
+  const labels = ['1 min', '1 day', '2 days', '4 days']
+  assert.deepEqual(
+    options.map((p) => p.label),
+    labels,
+  )
+  for (const [index, minutes] of [1, 1440, 2880, 5760].entries()) {
+    const next = dispatch(
+      session,
+      {
+        op: 'grade',
+        id: card.id,
+        v: card.v,
+        session: session.session!.id,
+        rating: index + 1,
+      },
+      now,
+    )
+    const graded = next.cards.find((c) => c.id === card.id)!
+    const due = now + minutes * 60000
+    assert.equal(Date.parse(graded.memory!.due), due)
+    assert.equal(graded.memory!.scheduled_days, Math.floor(minutes / 1440))
+    assert(!select(next, due - 1).includes(card.id))
+    assert(select(next, due).includes(card.id))
+    const later = previews(graded, due)
+    assert.equal(later[0].label, '1 min')
+    if (index === 0)
+      assert.deepEqual(
+        later.map((p) => p.label),
+        labels,
+      )
+    if (index === 3) {
+      assert(later[3].card.scheduled_days > 4)
+      const lapse = { ...graded, memory: JSON.parse(JSON.stringify(later[0].card)) }
+      assert.deepEqual(
+        previews(lapse, due + 60000).map((p) => p.label),
+        labels,
+      )
+    }
+  }
+})
+
+test('existing FSRS-6 cards retain their schedule and review log format', () => {
+  const card = seed(now).cards[0]
+  card.memory = {
+    due: new Date(now).toISOString(),
+    last_review: new Date(now - 4 * 86400000).toISOString(),
+    state: 2,
+    stability: 8.2956,
+    difficulty: 1,
+    scheduled_days: 4,
+    reps: 1,
+    lapses: 0,
+    learning_steps: 0,
+  }
+  const good = previews(card, now)[2]
+  assert.equal(good.card.scheduled_days, 26)
+  assert.equal(good.card.due.getTime(), now + 26 * 86400000)
+  assert.equal(good.card.reps, 2)
+  assert.equal(good.log.due.toISOString(), card.memory.last_review)
+  assert.equal(good.log.scheduled_days, 4)
+  assert.equal(good.log.review.getTime(), now)
+})
+
+test('learning a card preserves history, rejects stale actions and requires explicit resume', () => {
+  const s = seed(now)
+  s.cards = [s.cards[0]]
+  const start = dispatch(s, { op: 'start', id: uid(), extra: false }, now)
+  const c = current(start)!
+  const graded = dispatch(start, {
+    op: 'grade', id: c.id, v: c.v, session: start.session!.id, rating: 2,
+  }, now)
+  const due = now + 86400000
+  const active = dispatch(graded, { op: 'start', id: uid(), extra: false }, due)
+  const action = { op: 'learn' as const, id: c.id, v: current(active)!.v, session: active.session!.id }
+  const learned = dispatch(active, action, due)
+  assert.throws(() => dispatch(learned, action, due))
+  assert.deepEqual(learned.events, graded.events)
+  assert.deepEqual(learned.notes, graded.notes)
+  assert.deepEqual(learned.cards[0].memory, graded.cards[0].memory)
+  assert.equal(current(learned), undefined)
+  assert.deepEqual(select(learned, due), [])
+  const { type, question, answer, sources, v } = learned.cards[0]
+  const edited = dispatch(learned, {
+    op: 'card', id: c.id, v, data: { type, question, answer, sources },
+  }, due)
+  assert.deepEqual(select(edited, due, true), [])
+  const resumed = dispatch(edited, { op: 'suspend', id: c.id, v: v + 1, value: false }, due)
+  assert.deepEqual(select(resumed, due), [c.id])
+  assert.equal(resumed.cards[0].learnedIn, undefined)
+})
+
 test('separate 20-card streams, urgency, missing types and variable limits', () => {
   let s = seed(now)
   const generated: Kind[] = []
@@ -192,6 +287,16 @@ test('Telegram transport shares the session, supports reply, no automatic grade 
   await deliver(store, { ...payload, cmd: 'random' }, api, '7')
   assert.notEqual(first, s.last)
   assert.equal(JSON.stringify([s.shown, s.events, s.cards]), before)
+  const learning = current(s)!
+  const token = ':' + s.session!.id + ':' + s.session!.pos + ':' + learning.v
+  await deliver(store, { ...payload, callback: 'learned?' + token }, api, '7')
+  assert.match(messages.at(-1)!, /Mark this card as learned/)
+  assert.equal(current(s)?.id, learning.id)
+  await deliver(store, { ...payload, callback: 'learn' + token }, api, '7')
+  assert(!select(s, Date.now(), true).includes(learning.id))
+  assert.equal(s.events.length, 1)
+  await deliver(store, { ...payload, callback: 'learn' + token }, api, '7')
+  assert.match(messages.at(-1)!, /Review changed/)
   const capture = s.notes[0]
   await deliver(store, { ...payload, cmd: 'undo' }, api, '7')
   assert.match(messages.at(-1)!, /Permanently delete/)
