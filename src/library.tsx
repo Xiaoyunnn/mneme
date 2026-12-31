@@ -32,7 +32,7 @@ import {
   ArrowLeft,
   X,
 } from 'lucide-react'
-import { state as s, owner, send, api, notify, download, upload, zone } from './store'
+import { state as s, advancedModel, owner, send, api, notify, download, upload, zone } from './store'
 import { NoteActions, requestAI, useCollectionPath } from './note-actions'
 import { Checkbox, CommaListField, FileField, Select } from './components/ui/fields'
 import { Suggestions } from './suggestions'
@@ -395,7 +395,7 @@ function CardForm({ n, c, close }: { n: Note; c?: Card; close: () => void }) {
       {s.prefs.ai && s.prefs.cards && (
         <>
           <Checkbox
-            label="Advanced transfer · Sol (estimate $0.03)"
+            label={advancedModel ? `Advanced transfer · ${advancedModel}` : 'Advanced transfer'}
             checked={advanced}
             onChange={toggle}
           />

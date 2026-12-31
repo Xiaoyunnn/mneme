@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { active, draft, uid, matches, note } from '../shared/core'
-import { state as s, api, send } from './store'
+import { state as s, advancedModel, api, send } from './store'
 import { title, url } from './ui'
 import { Checkbox } from './components/ui/fields'
 
@@ -41,7 +41,11 @@ export default function Ask() {
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => set(e.target.value)}
         />
         {s.prefs.ai && s.prefs.ask ? (
-          <Checkbox label="Advanced · Sol (estimated $0.03)" checked={advanced} onChange={toggle} />
+          <Checkbox
+            label={advancedModel ? `Advanced · ${advancedModel}` : 'Advanced'}
+            checked={advanced}
+            onChange={toggle}
+          />
         ) : (
           <p>AI is off. Search returns matching passages.</p>
         )}

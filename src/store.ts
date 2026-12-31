@@ -26,6 +26,7 @@ export const auth =
 export let owner = '',
   name = '',
   zone = 'Asia/Singapore'
+export let advancedModel = ''
 export let aiRestriction: string | null = demo
   ? 'AI requests are unavailable in the local demo.'
   : 'Sync your library to check AI availability.'
@@ -175,7 +176,13 @@ export async function sync() {
     do {
       refresh = false
       const item = queue[0]
-      let response: { state: State; zone: string; queued?: boolean; aiRestriction?: string | null }
+      let response: {
+        state: State
+        zone: string
+        queued?: boolean
+        aiRestriction?: string | null
+        advancedModel?: string
+      }
       try {
         response = await api('sync', item ?? null)
       } catch (e) {
@@ -194,6 +201,7 @@ export async function sync() {
       }
       if (signingOut) return
       zone = response.zone
+      advancedModel = response.advancedModel ?? ''
       aiRestriction = response.aiRestriction ?? null
       if (item?.action.op === 'save' && item.action.source === 'Web' && !item.action.v)
         processing = response.queued ? { id: item.action.id, phase: 'pending' } : undefined

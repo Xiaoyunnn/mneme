@@ -21,6 +21,17 @@ async function signedIn(p: Page, owner: string) {
   )
 }
 
+test('Ask displays the advanced model from sync', async ({ page }: { page: Page }) => {
+  await signedIn(page, uid())
+  const state = seed()
+  state.prefs.ai = state.prefs.ask = true
+  await page.route('**/api/mneme', (route: Route) =>
+    route.fulfill({ json: { state, zone: 'Asia/Singapore', advancedModel: 'example-reasoner' } }),
+  )
+  await page.goto('http://127.0.0.1:5175/ask')
+  await expect(page.getByText('Advanced · example-reasoner', { exact: true })).toBeVisible()
+})
+
 test('production shell, offline edits, concurrent Telegram grade and ledger', async ({
   page: p,
   context,

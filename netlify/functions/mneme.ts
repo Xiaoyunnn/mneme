@@ -54,7 +54,8 @@ export default async function handler(req: Request) {
     if (Buffer.byteLength(raw) > 4300000) return json({ error: 'Request too large' }, 413)
     const { action, data } = JSON.parse(raw)
     if (action === 'sync') {
-      if (!data) return json({ state: s, zone, aiRestriction: serverAIRestriction() })
+      const config = { zone, aiRestriction: serverAIRestriction(), advancedModel: routes.advanced }
+      if (!data) return json({ state: s, ...config })
       const { action: a, key } = envelope.parse(data)
       try {
         let queued = false
@@ -70,7 +71,7 @@ export default async function handler(req: Request) {
           return next
         })
         if (queued) await wake()
-        return json({ state, zone, queued, aiRestriction: serverAIRestriction() })
+        return json({ state, queued, ...config })
       } catch (e) {
         if (/Conflict|advanced|source|policy/.test((e as Error).message))
           return json({ error: 'Conflict' }, 409)
