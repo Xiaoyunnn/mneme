@@ -62,7 +62,9 @@ Go to **Settings → Library maintenance → Clean up broken links** after synci
 
 Enable **Settings → Review & Telegram → Telegram access** and use the owner's private chat with the [configured bot](DEPLOYMENT.md#telegram-and-scheduled-work). Send a command as a new message. A direct reply to the current review question counts as an answer, even if you type a command.
 
-Mneme waits **5 seconds after the latest text** before saving a capture. Consecutive texts in that window become one note, joined by line breaks, with one original capture per message. Automatic organization runs once for the combined note when enabled. Start a new message with `/save` or `/append` to begin a separate entry immediately. Other commands, attachments, button taps and review answers close the current batch and are handled separately.
+Mneme waits **5 seconds after the latest text** before saving a capture. Consecutive texts in that window become one note, joined by line breaks, with one original capture per message. Start a new message with `/save` or `/append` to begin a separate entry immediately. Other commands, attachments, button taps and review answers close the current batch and are handled separately.
+
+With organization enabled, short Telegram captures use one organization request. For longer text (over 6,000 bytes including JSON escaping), Mneme plans shared headings from excerpts, organizes the full text in sections and assembles their Markdown locally. A final request supplies the title, classification and related note suggestions. Each AI step counts toward your budget. Progress is saved between steps. The complete draft goes through the usual preservation checks before any note revision. `/append` skips AI regardless of length.
 
 | Message | What Mneme does |
 | --- | --- |

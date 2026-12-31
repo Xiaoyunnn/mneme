@@ -24,6 +24,7 @@ import {
   type Card,
 } from '../shared/core'
 import { completion, digestSection, type Digest } from './ingest'
+import { inputBytes, organizeTelegram, sample, type TelegramDraft } from './long-telegram'
 import {
   change,
   files,
@@ -156,6 +157,7 @@ const organized = z.object({
   candidate: z.string(),
   reason: z.string(),
 })
+const telegramMetadata = organized.omit({ markdown: true, questions: true })
 const question = z.object({
   question: z.string(),
   answer: z.string(),
@@ -358,6 +360,7 @@ function applyOrganization(
   out: z.infer<typeof organized>,
   work: Work[],
   notifyCapture = false,
+  incomplete = false,
 ) {
   const { body: evidence, candidates } = request.input
   const flags: OrganizationReview['flags'] = []
@@ -366,7 +369,7 @@ function applyOrganization(
     .filter(Boolean)
     .join('\n\n')
   const body = cleanLinks(organizedBody, s === request.original ? request.lookup : linkIndex(s))
-  if (!out.markdown.trim() || !body.trim()) flags.push('body')
+  if (incomplete || !out.markdown.trim() || !body.trim()) flags.push('body')
   if (evidence.match(/```[\s\S]*?```/g)?.some((block) => !body.includes(block))) flags.push('code')
   const numbers = new Set(proseNumbers(body))
   if (proseNumbers(evidence).some((value) => !numbers.has(value))) flags.push('number')
@@ -601,6 +604,7 @@ export type AIJob = {
   organizationKey?: string
   cursor?: IndexCursor
   digest?: Digest
+  telegramDraft?: TelegramDraft
   notifyCapture?: boolean
   ids: string[]
   versions: number[]
@@ -638,7 +642,7 @@ export async function processAI(
     return
   }
   const n = notes[0]
-  if (p.f === 'organize' && s.organizationReviews?.some(item => item.target === n.id)) return
+  if (p.f === 'organize' && s.organizationReviews?.some((item) => item.target === n.id)) return
   const retry = {
     manualRetry: p.manualRetry,
     previousKey: p.organizationKey,
@@ -653,7 +657,7 @@ export async function processAI(
     organization: p.f === 'organize' ? (latest) => checkOrganization(latest, s, n) : undefined,
   })
   const work: Work[] = []
-  if (!p.cursor && !p.digest) await checkpoint?.('Checked note permissions')
+  if (!p.cursor && !p.digest && !p.telegramDraft) await checkpoint?.('Checked note permissions')
   if (p.f === 'wiki') {
     const source = notes[1] ?? n
     if (!wikiEnabled(s, source) || (notes[1] && !isWiki(n))) return
@@ -683,7 +687,10 @@ export async function processAI(
       p.epoch,
       p.cursor,
       async (cursor: IndexCursor, total: number) => {
-        await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', { ...p, cursor })
+        await checkpoint?.('Indexed ' + cursor.next + ' of ' + total + ' passages', {
+          ...p,
+          cursor,
+        })
       },
       pending,
     )
@@ -700,7 +707,8 @@ export async function processAI(
     const source = s.extracts?.find((x: Extract) => x.capture === n.id)
     if (source && source.file.size > 6000) {
       const blob = await files(store, source.file.id)
-      if (blob.size !== source.file.size || blob.size > 350000) throw Error('Invalid extracted source')
+      if (blob.size !== source.file.size || blob.size > 350000)
+        throw Error('Invalid extracted source')
       const digest = await digestSection(run, await blob.text(), p.digest)
       if (typeof digest !== 'string') return { ...p, digest }
       const caption = n.history.at(-1)?.body
@@ -711,6 +719,19 @@ export async function processAI(
     }
   }
   if (p.f === 'organize') {
+    const telegramText =
+      n.author !== 'Source extraction' &&
+      s.captures.some((c) => c.id === n.id && c.source.startsWith('Telegram'))
+    let assembled: string | undefined
+    if (telegramText && (p.telegramDraft || inputBytes(evidence.body) > 6000)) {
+      const body = cleanLinks(evidence.body, linkIndex(s))
+      if (!body.trim()) throw Error('Missing evidence')
+      const result = await organizeTelegram(run, body, p.telegramDraft)
+      if (typeof result !== 'string')
+        return { ...p, telegramDraft: result, manualRetry: undefined, organizationKey: undefined }
+      assembled = result
+      if (assembled.length > 200000) throw Error('Source text limit')
+    }
     const hits = await search(store, s, run, evidence.body.slice(0, 500), true)
     const request = organizationRequest(s, evidence, hits)
     let base = { s, rev }
@@ -719,7 +740,32 @@ export async function processAI(
       base = { s: latest, rev: revision }
     }
     const send = meter(store, s, rev, provider, { organization, ...retry })
-    const out = await send('organize', request.input, organized)
+    // Keep the complete original evidence in request for preservation checks.
+    // Only the final metadata call uses excerpts and optional context is trimmed first.
+    const input =
+      assembled === undefined
+        ? request.input
+        : {
+            ...request.input,
+            task: 'telegram-metadata',
+            body: sample(assembled, 6000),
+            headings: p.telegramDraft!.headings,
+          }
+    if (telegramText) {
+      while (inputBytes(input) > 14500 && input.labels.length) {
+        input.labels.pop()
+        request.labelSources.pop()
+      }
+      while (inputBytes(input) > 14500 && input.candidates.length) input.candidates.pop()
+    }
+    const out =
+      assembled === undefined
+        ? await send('organize', input, organized)
+        : {
+            ...(await send('organize', input, telegramMetadata)),
+            markdown: assembled,
+            questions: [],
+          }
     // Retry only the version-checked save. Never rerun the model or carry
     // follow-up jobs from a rejected write into a newer library snapshot.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -728,8 +774,16 @@ export async function processAI(
         organization(latest.s, latest.rev)
       }
       const jobs: Work[] = []
-      if (base.s.organizationReviews?.some(item => item.target === n.id)) return
-      const next = applyOrganization(base.s, note(base.s, n.id)!, request, out, jobs, p.notifyCapture)
+      if (base.s.organizationReviews?.some((item) => item.target === n.id)) return
+      const next = applyOrganization(
+        base.s,
+        note(base.s, n.id)!,
+        request,
+        out,
+        jobs,
+        p.notifyCapture,
+        p.telegramDraft?.incomplete,
+      )
       if (!attempt) await checkpoint?.('Prepared note changes')
       if (await store.commit(base.rev, next, jobs)) return
     }

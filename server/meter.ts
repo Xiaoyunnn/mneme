@@ -170,7 +170,7 @@ export function meter(
           model,
           max_completion_tokens: cap,
           messages: [
-            { role: 'system', content: await instructionsFor(feature) },
+            { role: 'system', content: await instructionsFor(feature, content) },
             {
               role: 'user',
               content: image

@@ -10,7 +10,7 @@ const reviewFlags = {
   number: 'A number or unit may have changed.',
   code: 'A code block may have changed.',
   title: 'The AI left the title blank. The current title is retained.',
-  body: 'The AI left the main text blank. Check the proposed text below.',
+  body: 'The AI left some or all of the text blank. Check the proposed text below.',
 }
 
 export function OrganizationComparison({

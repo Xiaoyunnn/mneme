@@ -1864,3 +1864,150 @@ test('indexing drops a speculative response if the revision changed during looku
   assert.equal(f.settled, 1)
   assert.deepEqual(writes, [0])
 })
+
+function longTelegram(text: string) {
+  const s = empty()
+  Object.assign(s.prefs, { ai: true, organize: true, telegram: true })
+  const work: Work[] = []
+  let pending = s
+  const messages = text.match(/[\s\S]{1,3000}/gu)!
+  for (const [i, raw] of messages.entries()) {
+    const update = { update_id: i, message: { text: raw, date: 100 + i } }
+    pending = receive(
+      pending,
+      update as unknown as Parameters<typeof receive>[1],
+      work,
+      'bot',
+      1000 + i,
+    )
+  }
+  const ready = finishTelegramBatch(pending, work, pending.telegramBatch!.token)
+  return { f: fixture(ready), task: work.find((job) => job.kind === 'ai')!.payload as AIJob, ready }
+}
+
+test('Long Telegram batches share an outline and assemble detailed Markdown with one final save', async () => {
+  const { f, task, ready } = longTelegram(
+    '缓存设置与价格变动。\n\nProduct cache details.\n\n'.repeat(760) + '尾声 60 seconds.',
+  )
+  const original = ready.notes[0]
+  const inputs: string[] = []
+  const stages: string[] = []
+  const headings = ['缓存设置', 'Pricing']
+  const model: Provider = async (request, embedding) => {
+    assert(Buffer.byteLength(JSON.stringify(request)) <= 28500)
+    const input = JSON.parse((request as { messages: { content: string }[] }).messages[1].content)
+    stages.push(input.task)
+    if (input.task === 'telegram-outline') return provider({ headings })(request, embedding)
+    assert.deepEqual(input.headings, headings)
+    if (input.task === 'telegram-section') {
+      inputs.push(input.text)
+      assert.equal(input.section, inputs.length)
+      return provider({ blocks: [{ topic: input.section % 2 ? 2 : 1, markdown: input.text }] })(
+        request,
+        embedding,
+      )
+    }
+    assert.equal(input.task, 'telegram-metadata')
+    assert(input.body.length < original.body.length)
+    return provider(wikiFixture().organized)(request, embedding)
+  }
+  let next: AIJob | undefined = task
+  while (next) {
+    assert(stages.length < 40)
+    assert.deepEqual(f.state.notes[0], original)
+    assert.equal(f.work.length, 0)
+    next = await processAI(f.store, JSON.parse(JSON.stringify(next)), model)
+  }
+  assert(inputs.length > 2)
+  assert.equal(inputs.join(''), original.body)
+  assert.equal(stages.length, inputs.length + 2)
+  assert.equal(f.settled, stages.length)
+  assert.deepEqual(f.state.captures, ready.captures)
+  const saved = f.state.notes[0]
+  assert.equal(saved.v, 2)
+  assert.equal(
+    saved.body,
+    [
+      '## 缓存设置',
+      ...inputs.filter((_, i) => i % 2 === 1),
+      '## Pricing',
+      ...inputs.filter((_, i) => i % 2 === 0),
+    ].join('\n\n'),
+  )
+})
+
+test('Long Telegram organization checks the complete original and retains oversized fenced code', async () => {
+  const fence = '```js\n' + 'const value = 3;\n'.repeat(900) + '```'
+  const { f, task, ready } = longTelegram('Expire after 60 seconds.\n\n' + fence + '\n\nEnd.')
+  const original = ready.notes[0]
+  let next = await processAI(f.store, task, provider({ headings: [] }))
+  while (next) {
+    const draft = next.telegramDraft!
+    next = await processAI(
+      f.store,
+      next,
+      draft.sections.length === draft.count
+        ? provider(wikiFixture().organized)
+        : async (request, embedding) => {
+            const input = JSON.parse(
+              (request as { messages: { content: string }[] }).messages[1].content,
+            )
+            assert(!input.text.includes('const value'))
+            return provider({
+              blocks: [{ topic: 0, markdown: input.text.replace('60 seconds', '60 minutes') }],
+            })(request, embedding)
+          },
+    )
+  }
+  const [review] = f.state.organizationReviews!
+  assert.deepEqual(review.flags, ['number'])
+  assert(review.changes.body.includes(original.body.match(/```[\s\S]*?```/)![0]))
+  assert.match(review.changes.body, /60 minutes/)
+  assert.deepEqual(f.state.notes[0], original)
+  assert.deepEqual(f.state.captures, ready.captures)
+  assert.equal(f.work.length, 0)
+})
+
+test('A changed Telegram note stops a checkpointed organization before another charge', async () => {
+  const { f, task, ready } = longTelegram('交易数据。'.repeat(1800))
+  const next = await processAI(f.store, task, provider({ headings: ['数据'] }))
+  assert(next?.telegramDraft)
+  const n = ready.notes[0]
+  assert(
+    await f.store.commit(
+      1,
+      dispatch(ready, { op: 'save', id: n.id, v: n.v, data: draft('Edited') }),
+    ),
+  )
+  assert.equal(await processAI(f.store, next, async () => assert.fail('Stale request')), undefined)
+  assert.equal(f.settled, 1)
+  assert.equal(f.state.notes[0].body, 'Edited')
+})
+
+test('Blank Telegram sections retain their source and wait for approval', async () => {
+  const { f, task, ready } = longTelegram('中英 text 📝'.repeat(800))
+  let next = await processAI(f.store, task, provider({ headings: [] }))
+  while (next) {
+    const draft = next.telegramDraft!
+    next = await processAI(
+      f.store,
+      next,
+      provider(draft.sections.length === draft.count ? wikiFixture().organized : { blocks: [] }),
+    )
+  }
+  const [review] = f.state.organizationReviews!
+  assert.deepEqual(review.flags, ['body'])
+  assert.equal(review.changes.body.replaceAll('\n\n', ''), ready.notes[0].body)
+  assert.deepEqual(f.state.notes, ready.notes)
+})
+
+test('Short Telegram text still uses one standard organization request', async () => {
+  const { f, task } = longTelegram('缓存 keys expire after 60 seconds.')
+  const result = await processAI(f.store, task, async (request, embedding) => {
+    assert.doesNotMatch(JSON.stringify(request), /telegram-outline|telegram-section/)
+    return provider(wikiFixture().organized)(request, embedding)
+  })
+  assert.equal(result, undefined)
+  assert.equal(f.state.notes[0].v, 2)
+  assert.equal(f.settled, 1)
+})

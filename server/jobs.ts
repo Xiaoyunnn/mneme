@@ -48,9 +48,11 @@ export async function drain(store: Store, limit: number = indexConcurrency, prov
             const step =
               'pages' in progress
                 ? 'Transcribed ' + Object.keys(progress.pages ?? {}).length + ' scanned pages'
-                : 'digest' in progress
-                  ? 'Summarized a source section'
-                  : undefined
+                : progress.telegramDraft
+                  ? `Organized ${progress.telegramDraft.sections.length} of ${progress.telegramDraft.count} Telegram sections`
+                  : 'digest' in progress
+                    ? 'Summarized a source section'
+                    : undefined
             return { payload: progress, status: 'ready', step }
           }
         } else if (item.kind === 'telegram' && item.payload.batchUntil !== undefined) {
@@ -72,7 +74,9 @@ export async function drain(store: Store, limit: number = indexConcurrency, prov
             .eq('owner', store.o)
             .in('key', item.payload.after)
           if (error || !data) throw Error('Jobs unavailable')
-          if (data.some((j: { status: string }) => j.status === 'ready' || j.status === 'running')) {
+          if (
+            data.some((j: { status: string }) => j.status === 'ready' || j.status === 'running')
+          ) {
             return { status: 'ready', waiting: true, step: 'Checked related jobs' }
           } else
             await telegram(

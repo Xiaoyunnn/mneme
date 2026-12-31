@@ -20,12 +20,20 @@ async function instructions(name: string) {
   return text
 }
 
-export async function instructionsFor(feature: Feature) {
+export async function instructionsFor(feature: Feature, content?: unknown) {
   if (feature === 'index') throw Error('Embeddings do not use chat instructions')
   const [shared, task] = await Promise.all([instructions('shared'), instructions(prompts[feature])])
+  const telegram =
+    feature === 'organize' &&
+    content &&
+    typeof content === 'object' &&
+    'task' in content &&
+    typeof content.task === 'string' &&
+    content.task.startsWith('telegram-')
   return [
     shared,
     task,
+    ...(telegram ? [await instructions('telegram-ingest')] : []),
     `Perform only the ${feature} task. Return JSON matching the supplied schema.`,
   ].join('\n\n')
 }
