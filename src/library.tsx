@@ -28,7 +28,6 @@ import {
   Pencil,
   Link2,
   Layers,
-  CircleHelp,
   ArrowLeft,
   X,
 } from 'lucide-react'
@@ -145,14 +144,6 @@ const markdownComponents: Components = {
     )
     return a ? <AssetView key={a.id} a={a} /> : <span>{alt || 'Image blocked'}</span>
   },
-  blockquote: ({ children }: React.ComponentProps<'blockquote'>) => (
-    <blockquote>
-      <strong>
-        <CircleHelp /> Open question
-      </strong>
-      {children}
-    </blockquote>
-  ),
   table: ({ children }: React.ComponentProps<'table'>) => (
     <div className="table">
       <table>{children}</table>

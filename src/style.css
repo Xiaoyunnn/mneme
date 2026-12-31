@@ -1195,18 +1195,11 @@ details[open] > .related-toggle svg {
   color: var(--muted);
 }
 .prose blockquote {
-  background: #fcf4e6;
-  color: #213e40;
-  padding: 1.25rem 1.5rem;
-  border-radius: 13px;
-}
-.prose blockquote > strong:first-child {
-  color: #98400a;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-  line-height: 1;
+  color: light-dark(#79500d, #ffe29a);
+  background: light-dark(#fff9db, #39331b);
+  border-inline-start: 3px solid #f2c230;
+  border-radius: 0 8px 8px 0;
+  padding: 0.75rem 1rem;
 }
 .prose > :first-child,
 .prose blockquote > :first-child {
