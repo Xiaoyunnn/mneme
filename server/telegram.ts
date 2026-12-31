@@ -27,6 +27,7 @@ import { removedAssets } from '../shared/portable'
 import { planCapture } from './ingest'
 import { matchesImage } from './extract/image'
 import { meter } from './meter'
+import { appendReply, chooseAppend, startAppend, type AppendReceipt } from './telegram-append'
 type Update = Context['update']
 const extensions: Record<Asset['mime'], string> = {
   'image/jpeg': '.jpg',
@@ -66,12 +67,21 @@ export function receive(s: State, u: Update, work: Work[], bot: string) {
     s.prompt?.message === reply &&
     s.prompt.session === s.session?.id &&
     s.prompt.card === current(s)?.id
+  const button = u.callback_query?.data
+  if ((!answer && cmd === 'append') || button?.startsWith('append:')) {
+    const [next, append] = button
+      ? chooseAppend(s, button)
+      : startAppend(s, id, m?.text ?? '', (m?.date ?? 0) * 1000)
+    const payload: Payload = { id, cmd: 'append', text: '', append, epoch: s.epoch }
+    work.push({ key, kind: 'telegram', payload })
+    return next
+  }
   const capture = m && (!m.document || mime) && !answer && (!cmd || cmd === 'save') && (content || file)
   const payload: Payload = {
     id,
     cmd: answer ? 'answer' : capture ? 'saved' : cmd || 'help',
     text: content.replace(/^\/\w+(?:@\w+)?\s*/, ''),
-    callback: u.callback_query?.data,
+    callback: button,
     reply,
     file: file && mime ? { ref: file.file_id, mime, size: file.file_size } : undefined,
     epoch: s.epoch,
@@ -106,6 +116,7 @@ export function daily(s: State, now: number, tz: string = zone): Work[] {
     : []
 }
 export type Payload = {
+  append?: AppendReceipt
   id: string
   cmd: string
   text: string
@@ -159,6 +170,7 @@ export async function deliver(
     })
   }
   const open = (id: string) => new InlineKeyboard().url('Open note', link('/library/' + id))
+  if (p.append) return say(...appendReply(s, p.append, open))
   if (p.stage) {
     const n = note(s, p.id)
     if (
@@ -336,6 +348,7 @@ export async function deliver(
         'Send text, a link or a photo to save it automatically. PNG, JPEG, WebP and PDF files up to 4 MB are also supported.',
         '',
         '/save <text> — Save the text as a new note.',
+        '/append <title or alias> — Add a dated entry without AI. Put the text on the next line.',
         '/ask <question> — Search your notes for an answer.',
         '/review — Start or resume a flashcard review.',
         '/random — Rediscover a random note.',

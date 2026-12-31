@@ -141,6 +141,7 @@ const permissionKeys = settings
   .keyof().options
 export type Settings = z.infer<typeof settings>
 export type Capture = z.infer<typeof capture>
+export const telegramAppendSource = 'Telegram · append'
 const capture = z.object({
   id,
   raw: str,
@@ -186,7 +187,15 @@ export const organizationReview = z.object({
   notifyCapture: flag,
 })
 export type OrganizationReview = z.infer<typeof organizationReview>
+const pendingAppend = z.object({
+  id,
+  raw: str,
+  at: num,
+  targets: z.object({ id, v: num }).array(),
+})
+export type PendingAppend = z.infer<typeof pendingAppend>
 export const schema = z.object({
+  pendingAppends: pendingAppend.array().optional(),
   organizationReviews: organizationReview.array().optional(),
   notes: noteSchema.array(),
   captures: capture.array(),
@@ -328,13 +337,14 @@ function byId<T extends { id: string }>(items: T[]) {
   for (const item of items) if (!index.has(item.id)) index.set(item.id, item)
   return index
 }
+const standaloneCapture = (x: Capture) => x.source === 'Obsidian' || x.source === telegramAppendSource
 // Build indexes for one read or validation pass only. Permissions and
 // capture availability can change even when a note version stays the same.
 export function evidenceIndex(s: State) {
   const notes = byId(s.notes)
   let originals: Map<string, Capture> | undefined
   function original(id: string) {
-    originals ??= byId(s.captures.filter((x: Capture) => x.source === 'Obsidian'))
+    originals ??= byId(s.captures.filter(standaloneCapture))
     return originals.get(id)
   }
   return { notes, original }
@@ -352,9 +362,9 @@ export function noteRestriction(s: State, n: Note, index?: Evidence): string | u
     if (!source) {
       const original = index
         ? index.original(id)
-        : s.captures.find((x: Capture) => x.id === id && x.source === 'Obsidian')
+        : s.captures.find((x: Capture) => x.id === id && standaloneCapture(x))
       if (!original) return 'A source is unavailable. Sync your library and try again.'
-      if (/#private\b/i.test(original.raw)) return 'An original Obsidian capture contains #private.'
+      if (/#private\b/i.test(original.raw)) return 'An original capture contains #private.'
       continue
     }
     if (sharingRestriction(s, source)) return 'A source note is private or excluded from AI.'
@@ -621,13 +631,14 @@ export function apply(
         )
       }
       const at = a.created ?? now
+      const append = n && author === 'Telegram' && a.source === telegramAppendSource
       let captures = n?.captures ?? [a.id]
       if (source) {
         captures = n ? [...new Set([...n.captures, ...source.captures])] : [...source.captures]
-      } else if (!n || a.source === 'Obsidian') {
-        // A re-import adds a new immutable capture to the existing note.
-        const id = n ? uid() : a.id
-        const raw = n ? a.data.body : (a.raw ?? a.data.body)
+      } else if (!n || a.source === 'Obsidian' || append) {
+        // An append or re-import adds a separate immutable capture to the existing note.
+        const id = append ? key : n ? uid() : a.id
+        const raw = n && !append ? a.data.body : (a.raw ?? a.data.body)
         if (n) captures = [...n.captures, id]
         s.captures.push({
           raw,
@@ -635,7 +646,7 @@ export function apply(
           id,
           source: a.source || 'Web',
           language: /\p{Script=Han}/u.test(raw) ? 'zh' : 'en',
-          files: a.data.files,
+          files: append ? [] : a.data.files,
         })
       }
       if (n) revise(n, a.data, author, now, captures)
@@ -880,6 +891,19 @@ export function apply(
         !dismissed.has([p.a, p.b].sort().join())
       )
     })
+  }
+  if (s.pendingAppends?.length) {
+    if (s.epoch !== state.epoch || !s.prefs.telegram) delete s.pendingAppends
+    else {
+      const index = evidenceIndex(s)
+      // Keep button positions stable until the owner chooses or all choices expire.
+      s.pendingAppends = s.pendingAppends.filter((pending) =>
+        pending.targets.some(({ id, v }) => {
+          const target = index.notes.get(id)
+          return target?.v === v && allowed(s, target, index)
+        }),
+      )
+    }
   }
   if (s.organizationReviews?.length) {
     const index = evidenceIndex(s)

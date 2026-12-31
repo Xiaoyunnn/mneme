@@ -107,6 +107,7 @@ export function prepare(json: Buffer, zip: Buffer) {
   delete s.prefs.webExtract
   delete s.prefs.notifyCapture
   delete s.prompt
+  delete s.pendingAppends
   const fingerprint = hash(
     JSON.stringify([s, ...attachments.map((a: Bundle['attachments'][number]) => [a.id, hash(a.bytes)])]),
   )

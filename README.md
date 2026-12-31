@@ -66,11 +66,26 @@ Enable **Settings → Review & Telegram → Telegram access** and use the owner'
 | --- | --- |
 | `/help` | Lists commands and supported files. Works with AI and daily delivery off. |
 | `/save Read about spaced repetition` | Saves the text after the command. Plain text, links and supported attachments also save automatically. |
+| `/append Lowest price records` | Put the entries on the following lines of the same message. Adds a dated entry to an existing note by title or alias without AI. |
 | `/ask What did I learn about memory?` | Searches eligible notes. Returns matching passages and can generate a cited answer when AI and Ask are enabled. |
 | `/review` | Starts or resumes a review. Reply to the question or tap **Show answer**, then rate your recall. |
 | `/random` | Shows a random eligible note with a link to open it. |
 | `/open` | Shows the first eligible note. Use `/open <note-id>` for a specific note, copying the ID from its Library URL. |
 | `/undo` | Asks for confirmation before permanently deleting the latest eligible, unchanged Telegram capture. Edited or automatically revised captures are skipped. |
+
+### Append to a running list
+
+Open **Lowest price records** in Library, choose **Edit note**, add `prices` to **Aliases** and save. Send the following as one text message in the bot chat.
+
+```text
+/append prices
+- Milk 2L — $4.50, FairPrice
+- Eggs 30pcs — $6.90, Sheng Siong
+```
+
+You can also use the full title on the first line. Matching ignores case and extra spaces. When several eligible notes match, choose one or cancel. If the chosen version changed, send the command again. A missing match leaves the library unchanged.
+
+Mneme keeps the existing Markdown and adds the message date in the configured time zone followed by your text. The full message stays in **Original captures**. Appending works with AI and automatic organization off and queues no AI or extraction jobs. As with `/open`, Telegram skips archived, trashed, private and excluded notes and notes with **Allow AI and resurfacing** turned off.
 
 ### If the bot stays silent
 
