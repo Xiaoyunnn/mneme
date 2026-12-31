@@ -699,7 +699,9 @@ test('Review options center actions and completion summarizes ratings before ext
     await expect(action).toHaveCSS('justify-content', 'center')
     await expect(action).toHaveCSS('text-align', 'center')
   }
-  await options.getByRole('button', { name: 'Close' }).click()
+  const close = options.getByRole('button', { name: 'Close' })
+  await expect(close).toHaveCSS('justify-content', 'center')
+  await close.click()
   await p.getByText('Show answer').click()
   await p.getByRole('button', { name: /^Good/ }).click()
   for (let i = 0; i < 4; i++) await p.getByText('Skip for now').click()

@@ -1388,6 +1388,9 @@ summary {
 .modal button {
   justify-content: start;
 }
+.modal > header > button {
+  justify-content: center;
+}
 .delivery-header {
   margin-top: 28px;
 }
