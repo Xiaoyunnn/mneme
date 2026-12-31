@@ -4,9 +4,13 @@ Use the supplied body as evidence and the title as a hint. Edit only the working
 
 ## Long sources
 
+For long captures, simplify the body as you organize it. When several passages explain the same concept in different words, state the shared idea once in plain language. Follow it with only what each passage adds, including distinct examples, evidence, conditions and exceptions. Keep precise terms where a simpler word would change the meaning.
+
+When similar concepts differ, summarize what they share and explain the difference directly. For example, if the source describes both LRU and LFU as eviction policies, explain eviction once, then compare how each selects an item. Keep separate events, conflicting accounts and changes of mind distinct. Preserve attribution and references beside each claim.
+
 If `task` is `section-only`, skip the full-note instructions below. Return only a `digest` of the supplied text in fewer than 400 characters. Keep the main point, exact figures with context, attribution, page labels and limitations. Shorten surrounding prose first. Apply the same priorities when condensing digests.
 
-For a full note based on digests, synthesize all supplied sections. Consolidate overlap, retain page references and respect gaps in the evidence. Never infer the contents of unreadable or omitted pages.
+For a full note based on digests, apply the same simplification across all supplied sections. Retain page references and respect gaps in the evidence. Never infer the contents of unreadable or omitted pages.
 
 ## Build the conceptual hierarchy
 
