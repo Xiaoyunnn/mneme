@@ -49,7 +49,6 @@ const DemoOrganization = import.meta.env.DEV && demo ? lazy(() => import('./demo
 export function UsagePanel() {
   const [data, set] = useState<Usage>(),
     [refreshed, setRefreshed] = useState<Date>(),
-    [indexResult, showIndexResult] = useState(''),
     [error, report] = useState('')
   const loading = !data && !error
   const [receipt, setReceipt] = useState('')
@@ -110,21 +109,6 @@ export function UsagePanel() {
     }
     setReceipt('Reservation resolved. No request was sent to the provider.')
   }
-  async function indexHistorical() {
-    showIndexResult('')
-    const list = indexCandidates(s)
-    if (!list.length) return showIndexResult('No eligible notes to index.')
-    const encoder = new TextEncoder()
-    const bytes = list.reduce((total: number, n: Note) => total + encoder.encode(n.body).length + 600, 0)
-    const estimate = money(bytes * 20)
-    if (!confirm(`Index ${list.length} eligible notes? Estimate ${estimate} at reference rates.`)) return
-    const versions = Object.fromEntries(list.map((n: Note) => [n.id, n.v]))
-    const { queued } = await api<{ queued: number }>('indexHistorical', { versions })
-    showIndexResult(
-      queued ? 'Queued for indexing · ' + queued : 'No new indexing jobs. Check Background jobs.',
-    )
-    await load()
-  }
   return (
     <section className="stack usage" aria-label="AI usage">
       <header>
@@ -175,24 +159,35 @@ export function UsagePanel() {
             update={updateJob}
           />
           <Activity data={data} />
-          <HistoricalClassification data={data} load={load} />
-          {!demo && data.server && s.prefs.ai && s.prefs.index && (
-            <>
-              <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>
-              {indexResult && <p role="status">{indexResult}</p>}
-            </>
-          )}
+          <HistoricalNotes data={data} load={load} />
         </>
       )}
     </section>
   )
 }
 
-function HistoricalClassification({ data, load }: { data: Usage; load: () => Promise<void> }) {
+function HistoricalNotes({ data, load }: { data: Usage; load: () => Promise<void> }) {
   const [includeOtherTypes, include] = useState(false)
   const [result, report] = useState('')
   const enabled = data.server && s.prefs.ai && s.prefs.classify
   const model = data.routes.light
+  const canIndex = !demo && data.server && s.prefs.ai && s.prefs.index
+  const [indexResult, showIndexResult] = useState('')
+  async function indexHistorical() {
+    showIndexResult('')
+    const list = indexCandidates(s)
+    if (!list.length) return showIndexResult('No eligible notes to index.')
+    const encoder = new TextEncoder()
+    const bytes = list.reduce((total: number, n: Note) => total + encoder.encode(n.body).length + 600, 0)
+    const estimate = money(bytes * 20)
+    if (!confirm(`Index ${list.length} eligible notes? Estimate ${estimate} at reference rates.`)) return
+    const versions = Object.fromEntries(list.map((n: Note) => [n.id, n.v]))
+    const { queued } = await api<{ queued: number }>('indexHistorical', { versions })
+    showIndexResult(
+      queued ? 'Queued for indexing · ' + queued : 'No new indexing jobs. Check Background jobs.',
+    )
+    await load()
+  }
   async function classify() {
     report('')
     const notes = classificationCandidates(s, includeOtherTypes)
@@ -244,10 +239,14 @@ function HistoricalClassification({ data, load }: { data: Usage; load: () => Pro
             : 'Server AI is off.'}
         </p>
       )}
-      <AsyncButton onAction={classify} disabled={!enabled}>
-        Classify historical notes
-      </AsyncButton>
+      <div className={canIndex ? 'paired-actions' : undefined}>
+        <AsyncButton onAction={classify} disabled={!enabled}>
+          Classify historical notes
+        </AsyncButton>
+        {canIndex && <AsyncButton onAction={indexHistorical}>Index historical notes</AsyncButton>}
+      </div>
       {result && <p role="status">{result}</p>}
+      {canIndex && indexResult && <p role="status">{indexResult}</p>}
     </section>
   )
 }

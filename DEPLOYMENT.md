@@ -187,6 +187,8 @@ For an interrupted worker, elapsed time ends at the last successful checkpoint o
 
 Apply `20261230000200_retain_note_embeddings.sql` after the job progress migration. It keeps embeddings current for permitted notes when a new version leaves the indexed text unchanged. Classification uses the existing `AI_MODEL_LIGHT` route and verified model prices. It requires server AI, the owner’s AI and classification permissions, and confirmation in Settings. See [Classify historical notes](README.md#classify-historical-notes).
 
+Apply `20261231000100_heading_passages.sql` in migration order before deploying heading-aware search. It adds the new `find_notes` and `save_chunk` signatures while preserving the existing ones. The migration makes no model calls. Historical reindexing is optional and requires owner confirmation in Settings.
+
 ## Source ingestion
 
 1. Apply the reviewed migration `20261229000100_extracted_sources.sql` using the migration steps above **before deploying the functions**. It adds plain text to the private attachments bucket, a nullable visual token ceiling to the price table and cleanup triggers for temporary processing data. It enables no paid features.

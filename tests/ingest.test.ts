@@ -665,7 +665,7 @@ test('embedding recovery fails closed on missing accounting or revoked permissio
 })
 
 test('index jobs resume after interruption, limit each claim and search only after the last passage', async () => {
-  const s = capture('One\n\n二\n\nThree\n\n四\n\nFive\n\n六')
+  const s = capture('## One\nA\n\n## 二\nB\n\n## Three\nC\n\n## 四\nD\n\n## Five\nE\n\n## 六\nF')
   const index = indexFixture(s)
   const { store, task, f, embed, writes } = index
   let saved = task
@@ -693,7 +693,7 @@ test('index jobs resume after interruption, limit each claim and search only aft
 })
 
 test('indexing tolerates unrelated saves during reservation and embedding without extra calls', async () => {
-  const s = capture('One\n\n二')
+  const s = capture('One\n\n## 二\n第二段')
   const revisions: number[] = []
   const { store, task, f, embed, writes } = indexFixture(s, {
     reserve: async (expected: number) => {
@@ -741,7 +741,7 @@ test('a conflict saving a related note rechecks the match without repeating paid
 })
 
 test('persistent library contention leaves the completed passage checkpoint ready for retry', async () => {
-  const s = capture('One\n\n二')
+  const s = capture('One\n\n## 二\n第二段')
   let conflicts = 0
   const { store, task, f, embed, writes } = indexFixture(s, {
     reserve: async (expected: number) => {
@@ -1745,9 +1745,9 @@ test('shared embedding waiters recover from a failed lookup and save each note i
 })
 
 test('workers index five notes at once and reuse the shared passage across all five', async () => {
-  let s = capture('First\n\n共同段落')
+  let s = capture('First\n\n## 共同主题\n共同段落')
   for (const text of ['第二', 'Third', '第四', 'Fifth', '第六', 'Seventh']) {
-    s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text + '\n\n共同段落') })
+    s = dispatch(s, { op: 'save', id: uid(), v: 0, data: draft(text + '\n\n## 共同主题\n共同段落') })
   }
   const { store, embed, f, writes } = indexFixture(s)
   const queue = [...s.notes].reverse().map((n) => job(s, 'index', [n]))

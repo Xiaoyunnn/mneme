@@ -219,8 +219,8 @@ export default function Settings() {
           <button onClick={() => resolveConflict(x.key)}>Keep server version</button>
         </div>
       ))}
-      <Preferences />
       <UsagePanel />
+      <Preferences />
       <h2>Library maintenance</h2>
       <p>Preview broken internal links and source references. This scan runs locally without AI.</p>
       <LinkCleanup />

@@ -12,7 +12,6 @@ import {
   inCollection,
   uid,
   normalize,
-  searchText,
   kinds,
   balance,
   related,
@@ -32,6 +31,7 @@ import {
   env,
   enabled,
   automatic,
+  passageLayout,
   job,
   type Store,
   type Feature,
@@ -40,10 +40,8 @@ import {
 import { checkIndexTarget, routes, route, meter, vector, type Run, type Provider } from './meter'
 import { consolidate, createArticle, isWiki, wikiEnabled, wikiHits, wikiMatch } from './wiki'
 export { consolidate } from './wiki'
-export const chunks = (n: Note) =>
-  searchText(n)
-    .split(/\n\n+/)
-    .flatMap((s: string) => s.match(/[\s\S]{1,1400}/gu) || [])
+import { chunks, indexedText, type RankedPassage } from './passages'
+export { chunks } from './passages'
 export type Hit = { id: string; text: string }
 export const topK = Math.max(1, Math.min(5, Number(env.AI_SEARCH_TOP_K || 5)))
 export function passages(hits: Hit[]) {
@@ -73,20 +71,33 @@ export async function search(
     } catch {
       /* lexical fallback */
     }
-  const rows = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
+  const rows = await store.rpc<RankedPassage[]>('find_notes', {
     q,
     vec: vec ? JSON.stringify(vec) : null,
     which: routes.embed,
     permitted_only: restricted,
+    per_note: topK,
   })
   const term = normalize(q)
-  return rows.flatMap((row: { id: string; part: number; score: number }) => {
+  const parsed = new Map<string, string[]>()
+  const hits: (Hit & { score: number })[] = []
+  for (const row of rows) {
     const n = note(s, row.id)
-    if (!n || !active(n) || (restricted && !allowed(s, n))) return []
-    const parts = chunks(n),
-      literal = parts.find((x: string) => normalize(x).includes(term))
-    return [{ id: n.id, text: literal || parts[row.part] || parts[0] || '', score: row.score }]
-  })
+    if (!n || !active(n) || (restricted && !allowed(s, n))) continue
+    let parts = parsed.get(n.id)
+    if (!parts) {
+      parts = chunks(n)
+      parsed.set(n.id, parts)
+      const literals = term ? parts.filter(text => normalize(text).includes(term)).slice(0, topK) : []
+      for (const text of literals) hits.push({ id: n.id, text, score: row.score })
+      if (!literals.length && row.part === null && parts[0])
+        hits.push({ id: n.id, text: parts[0], score: row.score })
+    }
+    const text = indexedText(n, row, parts)
+    if (text && !hits.some(hit => hit.id === n.id && hit.text === text))
+      hits.push({ id: n.id, text, score: row.score })
+  }
+  return hits
 }
 export const answerSchema = z.object({
   answer: z.string(),
@@ -385,7 +396,9 @@ function applyOrganization(
         ? 'Generate'
         : n.policy,
   }
-  const matches = candidates.filter((h) => out.related.includes(h.id) || h.id === out.candidate)
+  const matches = candidates.filter((h, i) =>
+    (out.related.includes(h.id) || h.id === out.candidate) && candidates.findIndex(c => c.id === h.id) === i,
+  )
   const proposal = { changes, matches, reason: out.reason, notifyCapture }
   if (!flags.length) return saveOrganization(s, n, proposal, work)
 
@@ -462,7 +475,7 @@ export function decideOrganization(s: State, id: string, decision: 'approve' | '
   work.push(retry)
   return { ...s, organizationReviews: s.organizationReviews!.filter((item) => item.id !== id) }
 }
-type IndexCursor = { model: string; next: number }
+type IndexCursor = { model: string; layout?: number; next: number }
 export async function indexNote(
   store: Store,
   n: Note,
@@ -477,7 +490,7 @@ export async function indexNote(
   const parts = chunks(n)
   // A model change invalidates the cursor. Note version and permissions are
   // checked on every claim and again by save_chunk.
-  const start = cursor?.model === model ? cursor.next : 0
+  const start = cursor?.model === model && cursor.layout === passageLayout ? cursor.next : 0
   const end = Math.min(parts.length, start + 3)
   let primary = ''
   async function savePart(part: number, digest: string, shared?: string) {
@@ -490,6 +503,7 @@ export async function indexNote(
       doc: n.id,
       version: n.v,
       idx: part,
+      total: parts.length,
       which: model,
       digest,
       vec: embedding,
@@ -521,9 +535,9 @@ export async function indexNote(
   for (let part = start; part < end; part++) {
     const embedding = await saveShared(part)
     if (!part) primary = embedding
-    await saved?.({ model, next: part + 1 }, parts.length)
+    await saved?.({ model, layout: passageLayout, next: part + 1 }, parts.length)
   }
-  if (end < parts.length) return { model, next: end }
+  if (end < parts.length) return { model, layout: passageLayout, next: end }
   // Keep vectors out of job payloads, even across a retry of the final search.
   if (start) {
     primary = (await cachedEmbedding(store, model, hash(parts[0]))) || ''
@@ -548,7 +562,8 @@ async function suggestRelated(
     snapshot = await store.read(snapshot)
     const { s, rev } = snapshot
     const n = checkIndexTarget(s, target, epoch)
-    const hits = await store.rpc<{ id: string; part: number; score: number }[]>('find_notes', {
+    const hits = await store.rpc<RankedPassage[]>('find_notes', {
+      per_note: 1,
       q: n.body.slice(0, 500),
       vec,
       which: routes.embed,
@@ -566,13 +581,15 @@ async function suggestRelated(
         )
       )
         continue
+      const quote = h.part === null ? chunks(m)[0] : indexedText(m, h, chunks(m))
+      if (!quote) continue
       const suggestion = {
         a: m.id,
         b: n.id,
         av: m.v,
         bv: n.v,
         reason: 'Similar passage · compare for overlap or disagreement',
-        quotes: [chunks(m)[h.part] || m.body, chunks(n)[0]],
+        quotes: [quote, chunks(n)[0]],
         proposal: n.body,
       }
       if (await store.commit(rev, { ...s, suggestions: [...s.suggestions, suggestion] })) return

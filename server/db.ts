@@ -110,6 +110,8 @@ export function job(
     throw Error('AI disabled')
   return jobPayload(s, f, notes, advanced, custom)
 }
+// Reindexing a previous layout needs a fresh job even at the same note version.
+export const passageLayout = 2
 function jobPayload(s: State, f: Feature, notes: Note[], advanced: boolean, custom: string): Work {
   const payload = {
     f,
@@ -118,7 +120,7 @@ function jobPayload(s: State, f: Feature, notes: Note[], advanced: boolean, cust
     epoch: s.epoch,
     advanced,
   }
-  return { kind: 'ai', key: hash(JSON.stringify(payload) + custom), payload }
+  return { kind: 'ai', key: hash(JSON.stringify(payload) + custom + (f === 'index' ? ':layout:' + passageLayout : '')), payload }
 }
 export function automatic(s: State, n: Note, work: Work[], fresh: boolean) {
   if (!allowed(s, n) || !n.body || (n.path && fresh)) return

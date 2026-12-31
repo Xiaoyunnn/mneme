@@ -75,6 +75,14 @@ grant select,insert on storage.objects to authenticated;`)
   ])
   assert.equal((await a.query('select v from chunks')).rows[0].v, 2)
   await a.query('rollback')
+  await a.query("select save_chunk($1,$2,1,1,'embed','second',$3,2)", [o, s.notes[0].id, vec])
+  const similar = await a.query(
+    "select * from find_notes($1,'different wording',$2,'embed',true,5) where id=$3",
+    [o, vec, s.notes[0].id],
+  )
+  assert.deepEqual(similar.rows.map(r => r.digest), ['h', 'second'])
+  await a.query("select save_chunk($1,$2,1,0,'embed','grouped',$3,1)", [o, s.notes[0].id, vec])
+  assert.deepEqual((await a.query('select hash from chunks')).rows, [{ hash: 'grouped' }])
   for (const [q, v] of [
     ['游泳', null],
     ['different wording', vec],
@@ -91,6 +99,7 @@ grant select,insert on storage.objects to authenticated;`)
       assert.equal((await a.query('select * from ' + table)).rowCount, id === o ? 1 : 0)
     await assert.rejects(a.query('delete from vault'))
     await assert.rejects(a.query("select find_notes($1,'x',null,'x',false)", [o]))
+    await assert.rejects(a.query("select find_notes($1,'x',null,'x',false,5)", [o]))
     await assert.rejects(a.query('select claim($1)', [o]))
     await assert.rejects(a.query("select update_job($1,'job',$2,'{}')", [o, uid()]))
   }

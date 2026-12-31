@@ -85,7 +85,7 @@ export function Portable() {
           </button>
         </form>
       )}
-      <div className="backup-actions">
+      <div className="paired-actions">
         <AsyncButton
           onAction={() =>
             attempt(async () => {
@@ -104,7 +104,7 @@ export function Portable() {
       <FileField label="Companion ZIP" accept=".zip" onFiles={([file]: File[]) => select(file)} />
       <AsyncButton onAction={() => attempt(restore)}>Restore backup</AsyncButton>
       <p role="status">{message}</p>
-      <div className="backup-actions">
+      <div className="paired-actions">
         <AsyncButton
           onAction={async () => {
             const token = await api<string>('token', {})

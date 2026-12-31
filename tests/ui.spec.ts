@@ -643,7 +643,10 @@ test('Settings actions stay compact with paired exports and mirror controls', as
       expect(box!.height).toBeLessThanOrEqual(paired && width <= 390 ? 54 : 38)
       expect(box!.width).toBeLessThan(260)
     }
-    const heading = (await settings.getByRole('heading', { name: 'Review & Telegram' }).boundingBox())!
+    const reviewHeading = settings.getByRole('heading', { name: 'Review & Telegram' })
+    const size = await reviewHeading.evaluate((el) => getComputedStyle(el).fontSize)
+    await expect(settings.getByRole('heading', { name: 'AI usage' })).toHaveCSS('font-size', size)
+    const heading = (await reviewHeading.boundingBox())!
     const delivery = (await settings.getByRole('button', { name: 'Test delivery' }).boundingBox())!
     expect(heading.height).toBeLessThan(delivery.height)
     expect(heading.y + heading.height / 2).toBeCloseTo(delivery.y + delivery.height / 2, 0)
@@ -651,7 +654,7 @@ test('Settings actions stay compact with paired exports and mirror controls', as
     expect(delivery.x + delivery.width).toBeLessThanOrEqual(width)
     const section = (await settings.locator('#import').boundingBox())!
     for (const [left, right] of pairs) {
-      const row = (await settings.locator('.backup-actions').filter({ hasText: left }).boundingBox())!
+      const row = (await settings.locator('.paired-actions').filter({ hasText: left }).boundingBox())!
       const a = (await settings.getByRole('button', { name: left }).boundingBox())!
       const b = (await settings.getByRole('button', { name: right }).boundingBox())!
       expect(row.width).toBeCloseTo(section.width, 0)
@@ -1151,6 +1154,8 @@ test('Demo source preservation compares units and simulates both decisions local
 test('Demo AI usage separates jobs from filterable activity on mobile', async ({ page: p }: PageFixture) => {
   await p.goto('/settings')
   const usage = p.getByRole('region', { name: 'AI usage' })
+  await expect(p.locator('.settings > h1 + button')).toContainText('Sync now')
+  await expect(p.locator('.settings > h1 + button + .usage')).toBeVisible()
   await expect(usage).toContainText('Sample data')
   await expect(usage.locator('.usage-budget').last()).toHaveCSS('border-bottom-width', '1px')
   await usage.locator('.usage-budget + details').getByText('Unresolved reservations (1)').click()

@@ -492,6 +492,17 @@ test.describe('Historical note classification', () => {
     })
     await p.goto('http://127.0.0.1:5175/settings')
     const button = p.getByRole('button', { name: 'Classify historical notes' })
+    const index = p.getByRole('button', { name: 'Index historical notes' })
+    await expect(index).toBeVisible()
+    for (const width of [1440, 390, 320]) {
+      await p.setViewportSize({ width, height: 844 })
+      const a = (await button.boundingBox())!
+      const b = (await index.boundingBox())!
+      expect(a.y).toBe(b.y)
+      expect(a.x + a.width).toBeLessThan(b.x)
+      expect(a.width).toBeCloseTo(b.width, 0)
+      expect(b.x + b.width).toBeLessThanOrEqual(width)
+    }
     p.once('dialog', (dialog: Dialog) => dialog.dismiss())
     await button.click()
     expect(requests).toHaveLength(0)
@@ -508,7 +519,6 @@ test.describe('Historical note classification', () => {
       versions: { ...versions, [s.notes[1].id]: s.notes[1].v },
       includeOtherTypes: true,
     })
-    const index = p.getByRole('button', { name: 'Index historical notes' })
     p.once('dialog', (dialog: Dialog) => dialog.dismiss())
     await index.click()
     expect(indexing).toHaveLength(0)

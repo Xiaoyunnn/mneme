@@ -107,6 +107,10 @@ A queued job’s lease is its earliest start time. A running worker renews its 9
 
 **Index historical notes** sends the confirmed note IDs and versions in one request. The server skips changed or excluded notes and reports how many new jobs it queued. Each new passage can still require a metered embedding request.
 
+Semantic indexing groups nearby paragraphs under their Markdown heading path. Passages hold up to 1,400 characters, keeping lists, tables and code blocks together when they fit. Search can retrieve several relevant sections from the same note within the existing limit of five passages and 6,000 bytes of passage text.
+
+Existing embeddings remain searchable using their original passage boundaries. To upgrade older notes, use **Settings → AI usage → Historical notes → Index historical notes**. Review the estimate before confirming. Unchanged passages can reuse cached embeddings and new embeddings count toward your budget.
+
 Each background worker can index up to five different notes at once. When several notes share a passage, the worker saves its embedding once and reuses it for the other notes. Semantic indexing saves progress after each passage and yields to the queue after at most three passages. You can keep working on other notes. When concurrent saves interrupt indexing, Mneme automatically retries from the last checkpoint for up to three job attempts. Retrying a related-note suggestion reuses the saved embeddings.
 
 Editing the indexed note or changing its AI permissions stops work on the old version. Changing the embedding model restarts indexing for that note. For a job already marked **Failed**, choose **Retry job** in Background jobs. It can resume when the model, note version and permissions still match. Each new embedding counts toward the daily and monthly spending limits. The request count is informational.
