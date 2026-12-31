@@ -149,15 +149,6 @@ function Preferences() {
       </p>
       {sourceOptions.map(renderPreference)}
       <h2>Privacy & AI</h2>
-      <label>
-        Excluded collections
-        <input
-          placeholder="e.g. Personal, Journal"
-          value={p.blocked}
-          onChange={(e) => change('blocked', e.target.value)}
-        />
-      </label>
-      {aiOptions.map(renderPreference)}
       <div className="grid grid-cols-2 gap-2">
         {budgetFields.map(([key, label]) => (
           <label key={key}>
@@ -175,6 +166,15 @@ function Preferences() {
           </label>
         ))}
       </div>
+      <label>
+        Excluded collections
+        <input
+          placeholder="e.g. Personal, Journal"
+          value={p.blocked}
+          onChange={(e) => change('blocked', e.target.value)}
+        />
+      </label>
+      {aiOptions.map(renderPreference)}
       <div className="flex flex-wrap items-center gap-3 mt-2">
         <button type="submit" disabled={!dirty}>
           Save changes

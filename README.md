@@ -23,7 +23,7 @@ Try adding a thought on Today. In Library, search for 成交量, daily bar or in
 
 ## Save preferences
 
-In Settings, edit **Review & Telegram**, **Source ingestion**, and **Privacy & AI** together. Choose **Save changes** below the monthly and daily budgets to queue one update. Leaving Settings discards unsaved edits. **Sync now** and **Test delivery** use saved settings. Wait for sync before relying on changes to server permissions or spending limits.
+In Settings, edit **Review & Telegram**, **Source ingestion**, and **Privacy & AI** together. Choose **Save changes** at the end of **Privacy & AI** to queue one update. Leaving Settings discards unsaved edits. **Sync now** and **Test delivery** use saved settings. Wait for sync before relying on changes to server permissions or spending limits.
 
 ## Capture a source
 

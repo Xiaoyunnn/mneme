@@ -281,7 +281,7 @@ const dollars = (n: number) => (n !== 0 && n < 1e7 ? money(n) : '$' + (n / 1e9).
 type Resolve = (result: Resolution) => Promise<void>
 
 function Budget({ data: d, resolve }: { data: Usage; resolve: Resolve }) {
-  const { month, today, reset, tomorrow, projection } = useMemo(() => period(d.rows), [d.rows])
+  const { month, today, reset, tomorrow } = useMemo(() => period(d.rows), [d.rows])
   const unresolved = d.rows.filter((row): row is Row & { reservation: string } => !!row.reservation && row.status === 'pending' && row.held > 0)
   return (
     <>
@@ -316,7 +316,7 @@ function Budget({ data: d, resolve }: { data: Usage; resolve: Resolve }) {
             return (
               <div className="usage-budget" key={k}>
                 <div className="usage-row">
-                  <strong>{title}</strong>
+                  <strong>{title} (USD)</strong>
                   <span>
                     {dollars(Math.max(0, cap - used))} left of {dollars(cap)}
                   </span>
@@ -340,42 +340,30 @@ function Budget({ data: d, resolve }: { data: Usage; resolve: Resolve }) {
             )
           },
         )}
-        <div className="usage-row">
-          <span>
-            Attempts today <b>{today.attempts}</b>
-          </span>
-          <span>
-            Month forecast <b>{projection === null ? '—' : dollars(projection)}</b>
-          </span>
-        </div>
+        {unresolved.length > 0 && (
+          <details>
+            <summary>Unresolved reservations ({unresolved.length})</summary>
+            <p className="text-muted">
+              These requests passed the waiting period without a recorded outcome. Check provider usage
+              before reconciling them. Retrying or deleting a job leaves its reservation in place.
+            </p>
+            <ul>
+              {unresolved.map(row => (
+                <li key={row.reservation} className="usage-job">
+                  <div className="usage-row">
+                    <strong>{label(row.feature)}</strong>
+                    <span>{money(row.held)} reserved</span>
+                  </div>
+                  <p>{d.prices.find(p => p.version === row.version)?.model ?? row.version} · Attempt {row.attempt + 1}</p>
+                  <time dateTime={row.at}>{new Date(row.at).toISOString()}</time>
+                  <p className="text-muted">Ledger key · <code>{row.reservation}</code></p>
+                  <ReservationAction ledgerKey={row.reservation} resolve={resolve} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </div>
-      <p className="text-muted">
-        Estimates in USD at configured rates. Reserved funds cover pending requests. Limits reset at
-        midnight Singapore time.
-      </p>
-      {unresolved.length > 0 && (
-        <details className="usage-card">
-          <summary>Unresolved reservations ({unresolved.length})</summary>
-          <p className="text-muted">
-            These requests passed the waiting period without a recorded outcome. Check provider usage
-            before reconciling them. Retrying or deleting a job leaves its reservation in place.
-          </p>
-          <ul>
-            {unresolved.map(row => (
-              <li key={row.reservation} className="usage-job">
-                <div className="usage-row">
-                  <strong>{label(row.feature)}</strong>
-                  <span>{money(row.held)} reserved</span>
-                </div>
-                <p>{d.prices.find(p => p.version === row.version)?.model ?? row.version} · Attempt {row.attempt + 1}</p>
-                <time dateTime={row.at}>{new Date(row.at).toISOString()}</time>
-                <p className="text-muted">Ledger key · <code>{row.reservation}</code></p>
-                <ReservationAction ledgerKey={row.reservation} resolve={resolve} />
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
     </>
   )
 }
@@ -694,11 +682,10 @@ function Activity({ data: d }: { data: Usage }) {
     })
     return { ledger, features: [...features], models: [...models] }
   }, [d.prices, d.rows])
-  const { t, daily, groups, organized } = useMemo(() => {
+  const { t, daily, groups } = useMemo(() => {
     const rows: Row[] = []
     const daily = new Map<string, number>()
     const groups = new Map<string, Cost>()
-    let organized = 0
     for (const entry of ledger) {
       const { row, date } = entry
       if (
@@ -716,9 +703,8 @@ function Activity({ data: d }: { data: Usage }) {
       const group = groups.get(key)
       if (group) group.spent += spent
       else groups.set(key, { feature: row.feature, model: entry.model, spent })
-      if (row.feature === 'organize') organized += spent
     }
-    return { t: totals(rows), daily, groups, organized }
+    return { t: totals(rows), daily, groups }
   }, [ledger, from, to, feature, model])
   const valid = from && to && from <= to
   const peak = Math.max(1, ...daily.values())
@@ -772,10 +758,6 @@ function Activity({ data: d }: { data: Usage }) {
           <dl className="usage-stats">
             {Object.entries({
               'Estimated cost': money(t.spent),
-              Attempts: t.attempts,
-              Failures: t.failed,
-              Retries: t.retries,
-              Blocked: t.blocks,
               'Input tokens': t.input,
               'Cached input': t.cached,
               'Output tokens': t.output,
@@ -787,9 +769,6 @@ function Activity({ data: d }: { data: Usage }) {
               </div>
             ))}
           </dl>
-          {t.notes > 0 && (
-            <p className="text-muted">Average per organization request · {money(organized / t.notes)}</p>
-          )}
           {groups.size > 0 && (
             <details>
               <summary id="cost-title">Cost by feature and model</summary>

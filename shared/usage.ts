@@ -79,15 +79,12 @@ export function period(rows: Row[], now: number = Date.now()) {
     if (at >= start && at < end) monthRows.push(row)
     if (at >= todayStart && at < todayStart + 86400000) todayRows.push(row)
   }
-  const month = totals(monthRows)
   return {
     date,
     first,
-    month,
+    month: totals(monthRows),
     today: totals(todayRows),
     reset,
     tomorrow: day(now + 86400000),
-    projection:
-      now - start < 86400000 || !month.attempts ? null : (month.spent * (end - start)) / (now - start),
   }
 }

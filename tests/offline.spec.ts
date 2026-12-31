@@ -378,7 +378,8 @@ test.describe('Settings requests', () => {
     await expect(p.getByLabel('Daily attempts')).toHaveCount(0)
     await expect(p.getByLabel('Daily USD')).toBeVisible()
     await expect(p.getByLabel('Monthly USD')).toBeVisible()
-    await expect(p.getByText('Attempts today 0', { exact: true })).toBeVisible()
+    await expect(p.locator('.usage-budget')).toHaveCount(2)
+    await expect(p.getByText(/Attempts today|Month forecast/)).toHaveCount(0)
     await expect(list).not.toContainText('duplicate')
   })
 

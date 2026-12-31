@@ -1152,7 +1152,8 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   await p.goto('/settings')
   const usage = p.getByRole('region', { name: 'AI usage' })
   await expect(usage).toContainText('Sample data')
-  await usage.getByText('Unresolved reservations (1)').click()
+  await expect(usage.locator('.usage-budget').last()).toHaveCSS('border-bottom-width', '1px')
+  await usage.locator('.usage-budget + details').getByText('Unresolved reservations (1)').click()
   const holds = usage.locator('details').filter({ hasText: 'Unresolved reservations' })
   await expect(holds).toContainText('sample-organization-0')
   await expect(holds).toContainText('$0.012 reserved')
@@ -1161,6 +1162,7 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   await holds.getByLabel('Verified provider outcome').selectOption('unbilled')
   await holds.getByRole('button', { name: 'Confirm resolution' }).click()
   await expect(holds).toHaveCount(0)
+  await expect(usage.locator('.usage-budget').last()).toHaveCSS('border-bottom-width', '0px')
   await expect(usage).toContainText('$0.02 reserved')
   const refreshed = usage.locator('header time')
   await expect(refreshed).toHaveText('Last refreshed 10:24:00')
@@ -1192,6 +1194,11 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   await expect(usage.getByText('Process next job')).toHaveCount(0)
   const budget = usage.locator('.usage-budget')
   await expect(budget).toHaveCount(2)
+  await expect(budget.first()).toContainText('Today (USD)')
+  await expect(budget.last()).toContainText('This month (USD)')
+  await expect(usage).not.toContainText('Estimates in USD at configured rates')
+  await expect(budget.first()).toHaveCSS('border-bottom-width', '1px')
+  await expect(budget.last()).toHaveCSS('border-bottom-width', '1px')
   const before = await budget.allTextContents()
   const costs = usage.getByText('Cost by feature and model', { exact: true })
   const table = usage.getByRole('table', { name: 'Cost by feature and model' })
@@ -1203,7 +1210,13 @@ test('Demo AI usage separates jobs from filterable activity on mobile', async ({
   const feature = usage.getByLabel('Feature', { exact: true })
   await feature.selectOption('ocr')
   await expect(costs).toHaveCount(0)
-  await expect(usage.locator('.usage-stats')).toContainText('Attempts1')
+  await expect(usage.locator('.usage-stats dt')).toHaveText([
+    'Estimated cost',
+    'Input tokens',
+    'Cached input',
+    'Output tokens',
+    'Embedding tokens',
+  ])
   await feature.selectOption('ask')
   await costs.click()
   await expect(usage.locator('.usage-costs')).toHaveCSS('border-radius', '12px')
