@@ -99,7 +99,7 @@ function Preferences() {
     )
   }
   return (
-    <form className="stack" onSubmit={save}>
+    <form className="stack" data-unsaved={dirty} onSubmit={save}>
       <header className="delivery-header">
         <h2>Review & Telegram</h2>
         <AsyncButton

@@ -117,7 +117,7 @@ function Question({ c }: { c: Card }) {
   }
   return (
     <>
-      <section className="question">
+      <section className="question" data-unsaved={!!text}>
         <header>
           <b>{note(s, c.sources[0].id)?.folder}</b>
           <small>{c.type}</small>

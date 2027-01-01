@@ -64,6 +64,7 @@ import {
 import { CollectionButton } from './collections'
 import { NoteActions } from './note-actions'
 import { Review } from './review'
+import { PullRefresh } from './pull-refresh'
 import './style.css'
 const Library = lazy(() => import('./library'))
 const Settings = lazy(() => import('./settings'))
@@ -205,7 +206,7 @@ function Capture() {
   }
   return (
     <>
-      <form className="capture" onSubmit={capture}>
+      <form className="capture" data-unsaved={!!file} onSubmit={capture}>
         <PenLine />
         <input
           aria-label="Capture a thought"
@@ -452,6 +453,7 @@ function App() {
   const ids = focus ? [] : pending(s, Date.now(), zone)
   return (
     <div className={focus ? 'focus' : 'shell'}>
+      <PullRefresh key={loc.key} />
       {!focus && (
         <>
           <Sidebar count={ids.length} />

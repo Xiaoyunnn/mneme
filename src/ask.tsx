@@ -82,7 +82,7 @@ export default function Ask() {
     [loading, wait] = useState(false)
   const [result, show] = useState<Answer>()
   return (
-    <main className="page ask">
+    <main className="page ask" data-unsaved={!!q}>
       <h1>Ask Mneme</h1>
       <form
         className="stack"
