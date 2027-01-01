@@ -130,6 +130,7 @@ export function automatic(s: State, n: Note, work: Work[], fresh: boolean) {
     if (
       enabled(s, 'cards') &&
       n.policy === 'Generate' &&
+      !s.cardReviews?.some(review => review.sources.some(source => source.id === n.id)) &&
       !s.cards.some(
         (c: Card) => !c.stale && c.generated && c.sources.some((x: CardSource) => x.id === n.id),
       )

@@ -34,6 +34,7 @@ import {
   indexNote,
   organize,
   generate,
+  decideCard,
   consolidate,
   evaluate,
   passages,
@@ -315,8 +316,13 @@ test('multi-note generation requires both sources, partial feedback, stale sourc
       text,
     )
   assert.equal(next.events.length, 0)
-  await assert.rejects(generate(next, notes, false, fake(out)))
-  await assert.rejects(generate(s, notes, false, fake({ ...out, quotes: ['invented'] })))
+  assert.equal(await generate(next, notes, false, fake(out)), next)
+  const flagged = await generate(s, notes, false, fake({ ...out, quotes: ['invented'] }))
+  assert.equal(flagged.cards.length, s.cards.length)
+  const [review] = flagged.cardReviews!
+  assert.deepEqual(review.flags, ['quote'])
+  const approved = decideCard(flagged, review.id, 'approve', [])!
+  assert.deepEqual(approved.cards.at(-1)!.sources.map(x => x.quote), notes.map(n => n.body))
   const updated = dispatch(next, {
     op: 'save',
     id: notes[0].id,
@@ -450,24 +456,81 @@ test('accepted generated cards reach target independently, duplicate citations a
   )
   assert.deepEqual(s.shown, [])
 })
-test('generated questions reject normalized and near duplicates across languages', async () => {
+test('generated questions skip normalized and near duplicates across languages', async () => {
   const s = aiState()
   s.cards[0].question = 'Why do trading totals differ? 成交量'
   for (const question of [
     'ＷＨＹ do trading totals differ?   成交量',
     'Why do trading totals differ? 成交量！',
   ]) {
-    await assert.rejects(
-      generate(
-        s,
-        [s.notes[0]],
-        false,
-        fake({ question, answer: 'ES', quotes: ['ES'], supported: true, requiresAll: false }),
-      ),
-      /duplicate question/,
-    )
+    const out = { question, answer: 'ES', quotes: ['ES'], supported: false, requiresAll: false }
+    assert.equal(await generate(s, [s.notes[0]], false, fake(out)), s)
   }
 })
+
+test('unsupported questions wait for a single decision with current sources and permissions', async () => {
+  const s = aiState()
+  const notes = [s.notes[0], s.notes[7]]
+  const out = {
+    question: 'Which sessions were compared?',
+    answer: '3 sessions',
+    quotes: ['same total', 'Session boundaries'],
+    supported: false,
+    requiresAll: false,
+  }
+  const pending = schema.parse(await generate(s, notes, true, fake(out)))
+  const [review] = pending.cardReviews!
+  assert.deepEqual(review.flags, ['support', 'sources', 'number'])
+  assert.equal(await generate(pending, notes, true, fake(out)), pending)
+  assert.deepEqual(pending.cards, s.cards)
+  const work: Work[] = []
+  const approved = decideCard(pending, review.id, 'approve', work)!
+  assert.equal(approved.cardReviews?.length, 0)
+  assert.equal(approved.cards.length, s.cards.length + 1)
+  assert.equal(approved.cards.at(-1)?.generated, true)
+  assert.equal(approved.cards.at(-1)?.answer, out.answer)
+  assert.equal(decideCard(approved, review.id, 'approve', work), undefined)
+  assert.equal(work.length, 0)
+  const retry = decideCard(pending, review.id, 'retry', work)!
+  assert.equal(retry.cardReviews?.length, 0)
+  assert.deepEqual(retry.cards, s.cards)
+  assert.equal(work.length, 1)
+  assert.equal(decideCard(retry, review.id, 'retry', work), undefined)
+  assert.deepEqual(work[0].payload, {
+    f: 'cards',
+    epoch: s.epoch,
+    ids: notes.map((n) => n.id),
+    versions: notes.map((n) => n.v),
+    advanced: true,
+    retryCardType: 'Transfer',
+  })
+  for (const changed of [
+    dispatch(pending, { op: 'prefs', data: { ...pending.prefs, cards: false } }),
+    dispatch(pending, { op: 'save', id: notes[1].id, v: notes[1].v, data: { ...notes[1], body: 'Changed' } }),
+  ]) {
+    assert.deepEqual(changed.cardReviews, [])
+    changed.cardReviews = [review]
+    assert.equal(decideCard(changed, review.id, 'approve', []), undefined)
+    assert.equal(decideCard(changed, review.id, 'retry', []), undefined)
+  }
+})
+
+test('merging linked notes removes self links and retains distinct same-title targets', () => {
+  const s = seed()
+  const [a, b, c] = s.notes
+  a.links = [b.id, c.id]
+  b.links = [a.id, c.id]
+  c.title = a.title
+  const merged = dispatch(s, { op: 'relate', action: 'merge', id: a.id, v: a.v, target: b.id, tv: b.v })
+  const n = merged.notes[0]
+  assert.deepEqual(n.links, [c.id])
+  n.links.push(n.id)
+  assert.deepEqual(
+    related(merged, { ...n }).map((m) => m.id),
+    [c.id],
+  )
+})
+
 test('metered call and cache reuse settle once, budget block prevents dispatch', async () => {
   const s = aiState()
   let value: unknown,

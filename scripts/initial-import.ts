@@ -107,6 +107,7 @@ export function prepare(json: Buffer, zip: Buffer) {
   delete s.prefs.webExtract
   delete s.prefs.notifyCapture
   delete s.prompt
+  delete s.cardReviews
   delete s.pendingAppends
   delete s.telegramBatch
   const fingerprint = hash(

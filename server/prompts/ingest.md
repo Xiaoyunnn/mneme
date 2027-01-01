@@ -23,7 +23,9 @@ Identify the subject, question, argument or decision that gives the capture cohe
 
 ### Express the structure in Markdown
 
-The app displays the title above the body. Use `##` for distinct major concepts, `###` for subdivisions and `####` sparingly. Use the fewest levels needed and never skip a level. Name the concept in each heading. A short note may need none.
+The app displays the title above the body. Use `##` for distinct major concepts, `###` for subdivisions and `####` sparingly. Use the fewest levels needed and never skip a level. A short note may need no headings.
+
+Give each concept one heading. When the source returns to a topic, gather its details under the existing heading. Never repeat the note title as a heading or restate a parent heading in a subsection, even with different formatting. If two sections need to stay separate, name what distinguishes them, such as the time period or comparison criterion. Preserve headings inside verbatim quotes and code.
 
 Use prose for continuous reasoning, bullets for parallel points and nested bullets for direct support. Number meaningful sequences and rankings. Use tables for comparisons across consistent dimensions. Use bold sparingly. A paragraph break alone does not justify a new section.
 
@@ -85,4 +87,4 @@ Keep the working capture outside Wiki. Candidates with a `wikiTitle` are existin
 
 ## Final check
 
-Check silently that the purpose is clear and any headings form a coherent outline. Does each detail support the idea above it? Are relationships, qualifications and sources clear? Remove unnecessary structure. Verify the original voice, facts, figures, quotations, code and references against the supplied evidence.
+Read the title and headings together as an outline. Merge redundant sections, keeping all distinct details and their attribution. Does each detail support the idea above it? Are relationships, qualifications and sources clear? Remove unnecessary structure. Verify the original voice, facts, figures, quotations, code and references against the supplied evidence.

@@ -1,3 +1,4 @@
+import { CardDraft } from './card-review'
 import { NoteOrganization } from './organization-comparison'
 import { AsyncButton } from './async-button'
 import {
@@ -115,10 +116,11 @@ function AssetView({ a }: { a: StoredAsset }) {
     <span>{a.name} · file unavailable</span>
   )
 }
-const NoteFiles = createContext<Asset[]>([])
+const NoteContext = createContext<Note | null>(null)
 const markdownComponents: Components = {
   a: function NoteLink({ href, children }: React.ComponentProps<'a'>) {
     const withCollection = useCollectionPath()
+    const current = useContext(NoteContext)
     if (href?.startsWith('/wiki/')) {
       let m
       try {
@@ -126,7 +128,13 @@ const markdownComponents: Components = {
       } catch {
         /* malformed link */
       }
+      if (m && m.id === current?.id) return <>{children}</>
       return m ? <Link to={withCollection(url(m))}>{children}</Link> : <span>{children} (?)</span>
+    }
+    if (current && href && URL.canParse(href)) {
+      const target = new URL(href)
+      if (target.origin === location.origin && target.pathname === url(current) && !target.hash)
+        return <>{children}</>
     }
     return /^https?:\/\//.test(href || '') ? (
       <a href={href} target="_blank" rel="noreferrer">
@@ -137,7 +145,7 @@ const markdownComponents: Components = {
     )
   },
   img: function NoteImage({ src, alt }: React.ComponentProps<'img'>) {
-    const files = useContext(NoteFiles)
+    const files = useContext(NoteContext)!.files
     const a = files.find(
       (x: Asset) =>
         typeof src === 'string' && encodeURI(x.name.split('/').pop()!) === src.split('/').pop(),
@@ -161,11 +169,11 @@ function Content({ n }: { n: Note }) {
     )
   return (
     <div className="prose">
-      <NoteFiles.Provider value={n.files}>
+      <NoteContext.Provider value={n}>
         <Markdown remarkPlugins={[gfm]} components={markdownComponents}>
           {body}
         </Markdown>
-      </NoteFiles.Provider>
+      </NoteContext.Provider>
       {n.files
         .filter((x: Asset) => !n.body.includes(x.name.split('/').pop()!))
         .map((a: Asset) => (
@@ -616,6 +624,9 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
                 sourceLink={withCollection('?source')}
               />
             )}
+            {state.cardReviews?.map(draft =>
+              draft.sources.some(source => source.id === n.id) && <CardDraft key={draft.id} review={draft} currentId={n.id} />
+            )}
             <Content n={n} />
             {links.length > 0 && (
               <details open>
@@ -627,6 +638,9 @@ const Reader = memo(function Reader({ n, state }: { n: Note; state: State }) {
                   <Link key={m.id} to={withCollection(url(m))}>
                     <Link2 />
                     {title(m)}
+                    {normalize(title(m)) === normalize(title(n)) && (
+                      <span className="text-muted text-sm"> · {m.folder}</span>
+                    )}
                   </Link>
                 ))}
               </details>

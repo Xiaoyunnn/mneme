@@ -20,7 +20,7 @@ import { prepare } from '../scripts/initial-import'
 import { article } from '../server/extract/web'
 import { readPdf } from '../server/extract/pdf'
 import { afterWebSave, planCapture, processExtraction, type Extraction } from '../server/ingest'
-import { chunks, decideOrganization, manualOrganizationRetry, processAI, type AIJob } from '../server/ai'
+import { chunks, decideCard, decideOrganization, manualOrganizationRetry, processAI, type AIJob } from '../server/ai'
 import { meter, type Provider, routes, vector } from '../server/meter'
 import { EmbeddingConflict, IndexTargetChanged, jobError } from '../server/job-errors'
 import { drain } from '../server/jobs'
@@ -2010,4 +2010,30 @@ test('Short Telegram text still uses one standard organization request', async (
   assert.equal(result, undefined)
   assert.equal(f.state.notes[0].v, 2)
   assert.equal(f.settled, 1)
+})
+
+test('unsupported card jobs finish with a draft and retry can save a supported card', async () => {
+  const s = capture('Water turns to ice. 水结冰。')
+  s.prefs.cards = true
+  const task = job(s, 'cards', s.notes).payload as AIJob
+  const f = fixture(s)
+  const output = {
+    question: 'What can water turn into?',
+    answer: 'Ice',
+    quotes: ['Water turns to ice.'],
+    supported: false,
+    requiresAll: false,
+  }
+  await processAI(f.store, task, provider(output))
+  const review = f.state.cardReviews![0]
+  assert.deepEqual(review.flags, ['support'])
+  const work: Work[] = []
+  const next = decideCard(f.state, review.id, 'retry', work)!
+  assert(await f.store.commit(2, next, work))
+  await processAI(f.store, work[0].payload as AIJob, provider({ ...output, supported: true }))
+  assert.equal(f.state.cards.length, 1)
+  assert.equal(f.state.cardReviews?.length, 0)
+  const saved = f.state
+  await processAI(f.store, task, provider(output))
+  assert.equal(f.state, saved)
 })

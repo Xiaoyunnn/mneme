@@ -98,6 +98,7 @@ function cached() {
     cards: state.cards.filter((c: Card) => c.sources.every((x: CardSource) => noteIds.has(x.id))),
     suggestions: [],
     organizationReviews: undefined,
+    cardReviews: undefined,
   }
 }
 const journal = () => space() + ':journal'

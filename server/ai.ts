@@ -6,6 +6,11 @@ import {
   type Extract,
   type OrganizationReview,
   currentOrganization,
+  cardReview,
+  cardInput,
+  currentCardReview,
+  duplicateQuestion,
+  type CardReview,
   organizationReview,
   allowed,
   evidenceIndex,
@@ -176,28 +181,19 @@ const question = z.object({
   supported: z.boolean(),
   requiresAll: z.boolean(),
 })
-// Compare overlapping pairs once per question, retaining the same Dice threshold.
-function duplicateQuestion(question: string, cards: Card[]) {
-  const pairs = (text: string) =>
-    new Set(text.match(/(?=(..))/gu)?.map((_: string, i: number) => text.slice(i, i + 2)))
-  const candidate = normalize(question)
-  const target = pairs(candidate)
-  return cards.some((card: Card) => {
-    const text = normalize(card.question)
-    if (text === candidate) return true
-    const existing = pairs(text)
-    let common = 0
-    for (const pair of existing) if (target.has(pair)) common++
-    return (2 * common) / (existing.size + target.size) > 0.82
-  })
-}
-export async function generate(s: State, notes: Note[], advanced: boolean, run: Run) {
+export async function generate(
+  s: State,
+  notes: Note[],
+  advanced: boolean,
+  run: Run,
+  retryType?: Card['type'],
+) {
   if (!enabled(s, 'cards') || notes.some((n: Note) => !allowed(s, n) || n.policy === 'Never'))
     throw Error('Restricted')
   const cross = notes.length > 1
-  const type = advanced
-    ? 'Transfer'
-    : balance(s.generated, cross ? ['Application', 'Transfer'] : undefined)
+  const type =
+    retryType ??
+    (advanced ? 'Transfer' : balance(s.generated, cross ? ['Application', 'Transfer'] : undefined))
   const out = await run(
     'cards',
     {
@@ -209,35 +205,52 @@ export async function generate(s: State, notes: Note[], advanced: boolean, run: 
     question,
     route('cards', type, cross, advanced),
   )
+  if (duplicateQuestion(out.question, s.cards) || duplicateQuestion(out.question, s.cardReviews ?? []))
+    return s
+
+  const flags: CardReview['flags'] = []
+  if (!out.supported) flags.push('support')
+  if (!out.question.trim() || !out.answer.trim()) flags.push('incomplete')
+  if (cross && !out.requiresAll) flags.push('sources')
+  const sources = notes.map((n, i) => {
+    const quote = out.quotes[i]
+    return { id: n.id, v: n.v, quote: quote?.trim() && n.body.includes(quote) ? quote : '' }
+  })
+  if (notes.length !== out.quotes.length || sources.some((x) => !x.quote)) flags.push('quote')
   if (
-    !out.supported ||
-    !out.answer.trim() ||
     [...out.answer.matchAll(/\d+(?:[.,]\d+)*/g)].some(
-      (x: RegExpExecArray) => !out.quotes.some((q: string) => q.includes(x[0])),
-    ) ||
-    (cross && !out.requiresAll) ||
-    notes.length !== out.quotes.length ||
-    notes.some((n: Note, i: number) => !out.quotes[i]?.trim() || !n.body.includes(out.quotes[i])) ||
-    duplicateQuestion(out.question, s.cards)
+      ([value]) => !sources.some((x) => x.quote.includes(value)),
+    )
   )
-    throw Error('Unsupported or duplicate question')
-  return change(
-    s,
-    {
-      op: 'card',
-      id: uid(),
-      v: 0,
-      data: {
-        type,
-        question: out.question,
-        answer: out.answer,
-        sources: notes.map((n: Note, i: number) => ({ id: n.id, v: n.v, quote: out.quotes[i] })),
-      },
-    },
-    uid(),
-    'AI',
-  )
+    flags.push('number')
+
+  const data = { type, question: out.question, answer: out.answer, sources }
+  if (!flags.length) return change(s, { op: 'card', id: uid(), v: 0, data }, uid(), 'AI')
+  const review = cardReview.parse({ ...data, id: uid(), epoch: s.epoch, advanced, flags })
+  return { ...s, cardReviews: [...(s.cardReviews ?? []), review] }
 }
+
+export function decideCard(s: State, id: string, decision: 'approve' | 'retry', work: Work[]) {
+  const review = s.cardReviews?.find((item) => item.id === id)
+  if (!review || !enabled(s, 'cards') || !currentCardReview(s, review)) return
+  const next = { ...s, cardReviews: s.cardReviews!.filter((item) => item.id !== id) }
+  if (duplicateQuestion(review.question, s.cards)) return next
+  const notes = review.sources.map((source) => note(s, source.id)!)
+  if (decision === 'retry') {
+    const retry = job(s, 'cards', notes, review.advanced, review.id)
+    retry.payload = { ...(retry.payload as AIJob), retryCardType: review.type }
+    work.push(retry)
+    return next
+  }
+  // Attach the actual note shown for approval when the proposed quote did not match.
+  const data = cardInput.safeParse({
+    ...review,
+    sources: review.sources.map((source, i) => ({ ...source, quote: source.quote || notes[i].body })),
+  })
+  if (!data.success) return
+  return change(next, { op: 'card', id: uid(), v: 0, data: data.data }, uid(), 'AI')
+}
+
 function organizationRequest(s: State, n: Note, hits: Hit[]) {
   if (!allowed(s, n) || !enabled(s, 'organize')) throw Error('Restricted')
   const lookup = linkIndex(s)
@@ -617,6 +630,7 @@ function typeEvidence(n: Note) {
 }
 
 export type AIJob = {
+  retryCardType?: Card['type']
   manualRetry?: string
   organizationKey?: string
   cursor?: IndexCursor
@@ -715,7 +729,7 @@ export async function processAI(
     if (vec) await suggestRelated(store, n, p.epoch, vec, { s, rev })
     return
   }
-  if (p.f === 'cards' && notes.length === 1 && !p.advanced && n.policy === 'Generate') {
+  if (p.f === 'cards' && !p.retryCardType && notes.length === 1 && !p.advanced && n.policy === 'Generate') {
     const other = related(s, n).find((x: Note) => allowed(s, x) && x.policy === 'Generate')
     if (other) notes.push(other)
   }
@@ -807,7 +821,8 @@ export async function processAI(
     throw Error('Version changed')
   }
   if (p.f !== 'cards') throw Error('Restricted')
-  const next = await generate(s, notes, p.advanced, run)
+  const next = await generate(s, notes, p.advanced, run, p.retryCardType)
+  if (next === s) return
   await checkpoint?.('Prepared note changes')
   if (!enabled(next, p.f) || !(await store.commit(rev, next, work))) throw Error('Version changed')
 }

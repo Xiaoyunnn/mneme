@@ -847,3 +847,95 @@ test.describe('Reader organization', () => {
     await expect.poll(() => requests).toEqual([{ feature: 'organize', ids: [n.id], advanced: false }])
   })
 })
+
+test.describe('Drafts and note identity', () => {
+  test.use({ serviceWorkers: 'block' })
+  test('Card drafts compare sources in Settings and retry from the reader', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
+    await signedIn(p, uid())
+    const s = seed()
+    s.prefs.ai = s.prefs.cards = true
+    const [n, other] = s.notes
+    const review = {
+      id: uid(),
+      epoch: s.epoch,
+      advanced: true,
+      type: 'Transfer' as const,
+      question: 'How are the two totals related?',
+      answer: 'They differ by 12.',
+      flags: ['number' as const],
+      sources: [
+        { id: n.id, v: n.v, quote: 'same total' },
+        { id: other.id, v: other.v, quote: 'two delivery months' },
+      ],
+    }
+    s.cardReviews = [review]
+    const decisions: string[] = []
+    await p.route('**/api/mneme', async (route: Route) => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'usage')
+        return route.fulfill({ json: { ...usage([]), reviewIds: s.cardReviews?.map((r) => r.id) } })
+      if (action === 'sync') return route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } })
+      expect(action).toBe('reviewCard')
+      expect(data.id).toBe(s.cardReviews![0].id)
+      decisions.push(data.decision)
+      s.cardReviews = []
+      return route.fulfill({ json: true })
+    })
+    await p.setViewportSize({ width: 360, height: 844 })
+    await p.goto('http://127.0.0.1:5175/settings')
+    const panel = p.getByRole('region', { name: 'Card drafts awaiting review' })
+    await expect(panel).toContainText(review.answer)
+    await expect(panel).toContainText('same total')
+    await panel.getByRole('button', { name: 'Next source' }).click()
+    await expect(panel).toContainText('two delivery months')
+    await panel.getByText('Compare with full note').click()
+    await expect(panel).toContainText(other.body)
+    await panel.getByText('Approve card').click()
+    await expect(panel).toHaveCount(0)
+    s.cardReviews = [{ ...review, id: uid() }]
+    await p.goto('http://127.0.0.1:5175/library/' + n.id)
+    await expect(panel).toContainText(review.question)
+    await expect(panel.getByRole('link')).toHaveCount(0)
+    p.once('dialog', (dialog: Dialog) => dialog.accept())
+    await panel.getByText('Disapprove and retry').click()
+    await expect(panel).toHaveCount(0)
+    expect(decisions).toEqual(['approve', 'retry'])
+  })
+
+  test('Reader preserves stored headings and excludes self links while keeping same-title notes', async ({
+    page: p,
+  }: {
+    page: Page
+  }) => {
+    await signedIn(p, uid())
+    const s = seed()
+    const n = s.notes[0],
+      other = s.notes[7]
+    n.title = other.title = '合约测试'
+    n.folder = 'Inbox'
+    other.folder = 'Wiki'
+    n.links = [n.id, other.id]
+    n.body =
+      'Summary\n\n# **合约测试**\n\n## Evidence\n\n### Evidence\n\n[[mneme:' +
+      n.id +
+      '|self]] [self](http://127.0.0.1:5175/library/' +
+      n.id +
+      '?folder=Inbox)\n\n```\n# 合约测试\n```'
+    await p.route('**/api/mneme', (route: Route) =>
+      route.fulfill({ json: { state: s, zone: 'Asia/Singapore' } }),
+    )
+    await p.goto('http://127.0.0.1:5175/library/' + n.id + '?folder=Inbox')
+    await expect(p.locator('article > h1')).toHaveText(n.title)
+    await expect(p.locator('.prose :is(h1,h2,h3)')).toHaveText([n.title, 'Evidence', 'Evidence'])
+    await expect(p.locator('.prose code')).toContainText('# 合约测试')
+    await expect(p.locator('.prose a')).toHaveCount(0)
+    const links = p.locator('details').filter({ hasText: 'Related notes' }).getByRole('link')
+    await expect(links).toHaveCount(1)
+    await expect(links).toContainText('Wiki')
+    await expect(links).toHaveAttribute('href', new RegExp(other.id))
+  })
+})

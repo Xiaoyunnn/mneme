@@ -1,3 +1,4 @@
+import { CardDraft } from './card-review'
 import { NoteOrganization } from './organization-comparison'
 import { X } from 'lucide-react'
 import { Checkbox, Select } from './components/ui/fields'
@@ -64,7 +65,7 @@ export function UsagePanel() {
       if (request !== latest.current) return
       if (
         usage.reviewIds &&
-        usage.reviewIds.join() !== (s.organizationReviews ?? []).map((r) => r.id).join()
+        usage.reviewIds.join() !== [...(s.organizationReviews ?? []), ...(s.cardReviews ?? [])].map((r) => r.id).join()
       )
         await sync()
       if (request !== latest.current) return
@@ -152,6 +153,9 @@ export function UsagePanel() {
               })}
             </div>
           )}
+          {s.cardReviews?.map(review => (
+            <CardDraft key={review.id} review={review} onReviewed={load} />
+          ))}
           <Jobs
             jobs={data.jobs}
             clockOffset={data.serverTime && refreshed ? data.serverTime - refreshed.getTime() : 0}

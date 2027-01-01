@@ -53,6 +53,7 @@ export async function restoreVault(contents: string, zip: File) {
   if (json.version !== 1) throw Error('Unsupported format')
   const next = schema.parse(json.state)
   delete next.organizationReviews
+  delete next.cardReviews
   delete next.pendingAppends
   delete next.telegramBatch
   delete next.prefs.webExtract

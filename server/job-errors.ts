@@ -32,7 +32,6 @@ const localErrors = new Set([
   'Missing evidence',
   'Stale chunk',
   'Restricted',
-  'Unsupported or duplicate question',
   'Scan needs OCR',
   'PDF page limit',
   'PDF text limit',

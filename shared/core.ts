@@ -199,6 +199,17 @@ export const organizationReview = z.object({
   notifyCapture: flag,
 })
 export type OrganizationReview = z.infer<typeof organizationReview>
+export const cardReview = z.object({
+  id,
+  epoch: num,
+  advanced: flag,
+  type: z.enum(types),
+  question: str,
+  answer: str,
+  flags: z.enum(['support', 'number', 'sources', 'quote', 'incomplete']).array(),
+  sources: z.object({ id, v: num, quote: str }).array().min(1).max(10),
+})
+export type CardReview = z.infer<typeof cardReview>
 const pendingAppend = z.object({
   id,
   raw: str,
@@ -216,6 +227,7 @@ export const schema = z.object({
   }).optional(),
   pendingAppends: pendingAppend.array().optional(),
   organizationReviews: organizationReview.array().optional(),
+  cardReviews: cardReview.array().optional(),
   notes: noteSchema.array(),
   captures: capture.array(),
   extracts: extract.array().optional(),
@@ -398,6 +410,33 @@ export function noteRestriction(s: State, n: Note, index?: Evidence): string | u
 
 export const allowed = (s: State, n?: Note, index?: Evidence): n is Note =>
   !!n && !noteRestriction(s, n, index)
+// Compare overlapping pairs once per question, retaining the same Dice threshold.
+export function duplicateQuestion(question: string, cards: { question: string }[]) {
+  const pairs = (text: string) =>
+    new Set(text.match(/(?=(..))/gu)?.map((_: string, i: number) => text.slice(i, i + 2)))
+  const candidate = normalize(question)
+  const target = pairs(candidate)
+  return cards.some((card) => {
+    const text = normalize(card.question)
+    if (text === candidate) return true
+    const existing = pairs(text)
+    let common = 0
+    for (const pair of existing) if (target.has(pair)) common++
+    return (2 * common) / (existing.size + target.size) > 0.82
+  })
+}
+export function currentCardReview(s: State, review: CardReview, index = evidenceIndex(s)) {
+  return (
+    s.prefs.ai &&
+    s.prefs.cards &&
+    review.epoch === s.epoch &&
+    review.sources.every(({ id, v }) => {
+      const n = index.notes.get(id)
+      return allowed(s, n, index) && n.policy !== 'Never' && n.v === v
+    })
+  )
+}
+
 export function currentOrganization(s: State, review: OrganizationReview, index = evidenceIndex(s)) {
   const n = index.notes.get(review.target)
   return (
@@ -452,7 +491,7 @@ export function resolve(s: State, name: string) {
 }
 export function related(s: State, n: Note) {
   return s.notes.filter(
-    (m: Note) => active(m) && m !== n && (n.links.includes(m.id) || m.links.includes(n.id)),
+    (m: Note) => active(m) && m.id !== n.id && (n.links.includes(m.id) || m.links.includes(n.id)),
   )
 }
 const currentBlock = (history: Kind[]) => history.slice(history.length - (history.length % 20))
@@ -883,12 +922,16 @@ export function apply(
           now,
           [...new Set([...n.captures, ...m.captures])],
         )
-        n.links.push(...m.links)
+        n.links = [...new Set([...n.links, ...m.links].filter(id => id !== n.id))]
         if (author !== 'AI') {
           revise(m, m, author, now)
           m.merged = n.id
           m.status = 'archived'
-          for (const x of s.notes) x.links = x.links.map((i: string) => (i === m.id ? n.id : i))
+          for (const x of s.notes) {
+            if (!x.links.includes(m.id)) continue
+            const links = x.links.map((id) => (id === m.id ? n.id : id))
+            x.links = [...new Set(links.filter((id) => id !== x.id))]
+          }
         }
       }
       break
@@ -971,7 +1014,7 @@ export function apply(
       for (const match of m.body.matchAll(/\[\[([^\]]+)]]/g)) {
         lookup ??= linkIndex(s)
         const t = lookup(match[1])
-        if (t && m !== t && !m.links.includes(t.id)) m.links.push(t.id)
+        if (t && m.id !== t.id && !m.links.includes(t.id)) m.links.push(t.id)
       }
     const index = evidenceIndex(s)
     for (const card of s.cards)
@@ -1007,6 +1050,13 @@ export function apply(
         }),
       )
     }
+  }
+  if (s.cardReviews?.length) {
+    const index = evidenceIndex(s)
+    s.cardReviews = s.cardReviews.filter(review =>
+      currentCardReview(s, review, index) &&
+      !(a.op === 'card' && duplicateQuestion(review.question, [a.data])),
+    )
   }
   if (s.organizationReviews?.length) {
     const index = evidenceIndex(s)

@@ -12,7 +12,7 @@ import {
   schema,
   active,
 } from '../../shared/core'
-import { ask, evaluate, search, decideOrganization, manualOrganizationRetry, type AIJob } from '../../server/ai'
+import { ask, evaluate, search, decideCard, decideOrganization, manualOrganizationRetry, type AIJob } from '../../server/ai'
 import { meter, limits, routes, resolveReservation, unresolvedReservation } from '../../server/meter'
 import { reservationGraceMs } from '../../server/ai-cache'
 import {
@@ -89,6 +89,7 @@ export default async function handler(req: Request) {
       delete next.pendingAppends
       delete next.telegramBatch
       delete next.organizationReviews
+      delete next.cardReviews
       next.epoch = s.epoch + 1
       if (!(await store.commit(rev, next))) return json({ error: 'Conflict' }, 409)
       return json(true)
@@ -117,7 +118,7 @@ export default async function handler(req: Request) {
       if (queued) await wake()
       return json({ queued })
     }
-    if (action === 'reviewOrganization') {
+    if (action === 'reviewOrganization' || action === 'reviewCard') {
       const { id, decision } = z
         .strictObject({
           id: z.uuid(),
@@ -125,7 +126,8 @@ export default async function handler(req: Request) {
         })
         .parse(data)
       const work: Work[] = []
-      const next = decideOrganization(s, id, decision, work)
+      const decide = action === 'reviewCard' ? decideCard : decideOrganization
+      const next = decide(s, id, decision, work)
       if (!next || !(await store.commit(rev, next, work)))
         return json({ error: 'Library or permissions changed. Sync and check the draft again.' }, 409)
       if (work.length) await wake()
@@ -274,7 +276,7 @@ export default async function handler(req: Request) {
         rows,
         prices,
         jobs,
-        reviewIds: s.organizationReviews?.map(item => item.id) ?? [],
+        reviewIds: [...(s.organizationReviews ?? []), ...(s.cardReviews ?? [])].map(item => item.id),
         serverTime: Date.now(),
         limits,
         routes,
