@@ -14,7 +14,6 @@ const localErrors = new Set([
   'AI disabled',
   'Model unavailable',
   'Provider unavailable',
-  'Invalid response',
   'Settlement failed',
   'Context limit',
   'Permissions or version changed',
@@ -26,7 +25,6 @@ const localErrors = new Set([
   'Version changed',
   'Changed before delivery',
   'Conflict',
-  'Invalid section digest',
   'Empty section',
   'Invalid extracted source',
   'Missing evidence',
@@ -92,6 +90,20 @@ const providerCodes = new Set([
 
 export class IndexTargetChanged extends Error {}
 
+// Never include provider content or validation details in persisted job errors.
+const responseErrors = {
+  length: 'AI output reached the token limit',
+  empty: 'AI returned an empty response',
+  json: 'AI returned invalid JSON',
+  schema: 'AI response did not match the expected format',
+} as const
+
+export class ModelResponseError extends Error {
+  constructor(readonly reason: keyof typeof responseErrors) {
+    super(responseErrors[reason])
+  }
+}
+
 const embeddingMessages = {
   unresolved: 'An earlier embedding request is still unsettled. Check AI usage.',
   pending: 'A recent request for this passage is still pending.',
@@ -137,6 +149,7 @@ export class ModelRequestError extends Error {
 }
 
 export function jobError(error: unknown): string {
+  if (error instanceof ModelResponseError) return responseErrors[error.reason]
   if (error instanceof ReservationConflict)
     return (error.feature === 'index' ? embeddingMessages : organizeMessages)[error.reason]
   if (error instanceof GrammyError) {

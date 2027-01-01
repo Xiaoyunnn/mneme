@@ -10,7 +10,9 @@ const reviewFlags = {
   number: 'A number or unit may have changed.',
   code: 'A code block may have changed.',
   title: 'The AI left the title blank. The current title is retained.',
-  body: 'The AI left some or all of the text blank. Check the proposed text below.',
+  body: 'Some text was missing or unusable. Check the proposed text below.',
+  metadata: 'Some generated details exceeded storage limits. The current values were kept for those fields.',
+  size: 'The organized body exceeded the note size limit. Only metadata changes are proposed.',
 }
 
 export function OrganizationComparison({

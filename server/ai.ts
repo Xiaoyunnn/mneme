@@ -8,6 +8,7 @@ import {
   currentOrganization,
   cardReview,
   cardInput,
+  draftSchema,
   currentCardReview,
   duplicateQuestion,
   type CardReview,
@@ -28,7 +29,8 @@ import {
   type Card,
 } from '../shared/core'
 import { completion, digestSection, type Digest } from './ingest'
-import { inputBytes, organizeTelegram, sample, type TelegramDraft } from './long-telegram'
+import { ModelResponseError } from './job-errors'
+import { excerpt, inputBytes, organizeTelegram, sample, type TelegramDraft } from './long-telegram'
 import {
   change,
   files,
@@ -155,7 +157,12 @@ export async function evaluate(s: State, c: Card, text: string, run: Run) {
       text,
     },
     answerSchema,
-  )
+  ).catch((error: unknown) => {
+    // A partial answer or truncated evidence cannot support a fair assessment.
+    if (error instanceof Error && error.message === 'Context limit') return null
+    throw error
+  })
+  if (!out) return 'This answer and its sources are too long for AI feedback. Compare with the saved answer.'
   return out.supported && out.citations.length && out.citations.every((i: number) => c.sources[i - 1])
     ? out.answer
     : 'Insufficient evidence.'
@@ -194,13 +201,16 @@ export async function generate(
   const type =
     retryType ??
     (advanced ? 'Transfer' : balance(s.generated, cross ? ['Application', 'Transfer'] : undefined))
+  const bodies = notes.map((n) => n.body)
+  const partial = inputBytes(bodies) > 20000
   const out = await run(
     'cards',
     {
       type,
       requiresAll: cross,
       language: s.prefs.language || 'source',
-      notes: notes.map((x: Note) => x.body),
+      notes: partial ? bodies.map((body) => sample(body, Math.floor(19000 / notes.length))) : bodies,
+      ...(partial && { excerpts: true }),
     },
     question,
     route('cards', type, cross, advanced),
@@ -211,6 +221,11 @@ export async function generate(
   const flags: CardReview['flags'] = []
   if (!out.supported) flags.push('support')
   if (!out.question.trim() || !out.answer.trim()) flags.push('incomplete')
+  else if (
+    !cardInput.shape.question.safeParse(out.question).success ||
+    !cardInput.shape.answer.safeParse(out.answer).success
+  )
+    flags.push('size')
   if (cross && !out.requiresAll) flags.push('sources')
   const sources = notes.map((n, i) => {
     const quote = out.quotes[i]
@@ -303,8 +318,23 @@ function checkOrganization(s: State, original: State, n: Note, request?: Organiz
   }
 }
 
+// Leave room for the shared instructions and response schema. Optional context
+// can be dropped, but the source and every label's permission check must agree.
+function fitOrganizationInput(request: OrganizationRequest, input: OrganizationRequest['input']) {
+  const limit = 12000
+  let bytes = inputBytes(input)
+  while (input.labels.length && bytes > limit) {
+    // Subtract the serialized entry, excluding the outer JSON string quotes.
+    bytes -= inputBytes(input.labels.pop()) - 2 + (input.labels.length ? 1 : 0)
+    request.labelSources.pop()
+  }
+  while (input.candidates.length && inputBytes(input) > limit) input.candidates.pop()
+  if (inputBytes(input) > limit) input.title = ''
+}
+
 export async function organize(s: State, n: Note, hits: Hit[], work: Work[], run: Run) {
   const request = organizationRequest(s, n, hits)
+  fitOrganizationInput(request, request.input)
   const out = await run('organize', request.input, organized)
   return applyOrganization(s, n, request, out, work)
 }
@@ -392,22 +422,28 @@ function applyOrganization(
   const organizedBody = [out.summary, out.markdown, ...out.questions.map((q: string) => '> ' + q)]
     .filter(Boolean)
     .join('\n\n')
-  const body = cleanLinks(organizedBody, s === request.original ? request.lookup : linkIndex(s))
+  let body = cleanLinks(organizedBody, s === request.original ? request.lookup : linkIndex(s))
+  if (!draftSchema.shape.body.safeParse(body).success) {
+    flags.push('size')
+    body = n.body
+  }
   if (incomplete || !out.markdown.trim() || !body.trim()) flags.push('body')
   if (evidence.match(/```[\s\S]*?```/g)?.some((block) => !body.includes(block))) flags.push('code')
   const numbers = new Set(proseNumbers(body))
   if (proseNumbers(evidence).some((value) => !numbers.has(value))) flags.push('number')
 
+  const title = draftSchema.shape.title.safeParse(out.title)
+  const folder = draftSchema.shape.folder.safeParse(out.folder)
+  const tags = draftSchema.shape.tags.safeParse([...new Set(out.tags)])
+  if (!title.success || !folder.success || !tags.success) flags.push('metadata')
   const changes: OrganizationReview['changes'] = {
-    title: out.title.trim() ? out.title : n.title,
+    title: title.data?.trim() ? title.data : n.title,
     body: body.trim() ? body : n.body,
-    folder: isWiki(n) || inCollection(out.folder, 'Wiki') ? n.folder : out.folder,
+    folder: !folder.success || isWiki(n) || inCollection(out.folder, 'Wiki') ? n.folder : folder.data,
     type: out.type,
-    tags: out.tags,
+    tags: tags.data ?? n.tags,
     policy:
-      n.policy !== 'Never' && out.review && out.type === 'Knowledge' && s.prefs.cards
-        ? 'Generate'
-        : n.policy,
+      n.policy !== 'Never' && out.review && out.type === 'Knowledge' && s.prefs.cards ? 'Generate' : n.policy,
   }
   const matches = candidates.filter((h, i) =>
     (out.related.includes(h.id) || h.id === out.candidate) && candidates.findIndex(c => c.id === h.id) === i,
@@ -620,12 +656,11 @@ const classification = z.object({ type: z.enum(kinds) })
 // sample by UTF-8 bytes and remove import metadata from the model input.
 function typeEvidence(n: Note) {
   const text = n.body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim()
-  const bytes = Buffer.from(text)
-  if (bytes.length <= 12000) return { title: n.title, text }
+  if (inputBytes(text) <= 12000) return { title: n.title, text }
   return {
     title: n.title,
-    beginning: bytes.subarray(0, 8000).toString().replace(/�$/, ''),
-    ending: bytes.subarray(-4000).toString().replace(/^�+/, ''),
+    beginning: excerpt(text, 8000),
+    ending: excerpt(text, 4000, true),
   }
 }
 
@@ -635,6 +670,8 @@ export type AIJob = {
   organizationKey?: string
   cursor?: IndexCursor
   digest?: Digest
+  completedDigest?: string
+  split?: boolean
   telegramDraft?: TelegramDraft
   notifyCapture?: boolean
   ids: string[]
@@ -692,9 +729,25 @@ export async function processAI(
   if (p.f === 'wiki') {
     const source = notes[1] ?? n
     if (!wikiEnabled(s, source) || (notes[1] && !isWiki(n))) return
-    const next = notes[1]
-      ? await consolidate(s, n, source, run)
-      : await createArticle(s, source, run, work)
+    let evidence = source.body
+    if (!notes[1] && p.digest) {
+      const digest = await digestSection(run, source.body, p.digest, 'wiki')
+      if (typeof digest !== 'string') return { ...p, digest }
+      evidence = digest
+    }
+    let next: State
+    try {
+      next = notes[1]
+        ? await consolidate(s, n, source, run)
+        : await createArticle(s, source, run, work, evidence)
+    } catch (error) {
+      // The meter checks the serialized request before reserving funds. Only
+      // pay for section digests when the complete creation request cannot fit.
+      if (notes[1] || !(error instanceof Error) || error.message !== 'Context limit') throw error
+      if (!p.digest) return { ...p, digest: { offset: 0, parts: [] } }
+      // The evidence still cannot fit. Don't publish from a partial source.
+      return
+    }
     if (next === s && !work.length) return
     const article = notes[1] ? note(next, n.id)! : next.notes[0]
     if (next !== s && (!notes[1] || article.v !== n.v)) automatic(next, article, work, false)
@@ -734,34 +787,43 @@ export async function processAI(
     if (other) notes.push(other)
   }
   let evidence = n
+  let completedDigest = p.completedDigest
   if (p.f === 'organize' && n.author === 'Source extraction') {
     const source = s.extracts?.find((x: Extract) => x.capture === n.id)
-    if (source && source.file.size > 6000) {
-      const blob = await files(store, source.file.id)
-      if (blob.size !== source.file.size || blob.size > 350000)
-        throw Error('Invalid extracted source')
-      const digest = await digestSection(run, await blob.text(), p.digest)
-      if (typeof digest !== 'string') return { ...p, digest }
-      const caption = n.history.at(-1)?.body
+    const caption = n.history.at(-1)?.body
+    if (source && (source.file.size > 6000 || caption === n.body)) {
+      if (completedDigest === undefined) {
+        const blob = await files(store, source.file.id)
+        if (blob.size !== source.file.size || blob.size > 350000) throw Error('Invalid extracted source')
+        const text = await blob.text()
+        const digest = source.file.size > 6000 ? await digestSection(run, text, p.digest) : text
+        if (typeof digest !== 'string') return { ...p, digest }
+        completedDigest = digest
+      }
       evidence = {
         ...n,
-        body: [caption, source.author, source.published, digest].filter(Boolean).join('\n\n'),
+        body: [caption, source.author, source.published, completedDigest].filter(Boolean).join('\n\n'),
       }
     }
   }
   if (p.f === 'organize') {
-    const telegramText =
-      n.author !== 'Source extraction' &&
-      s.captures.some((c) => c.id === n.id && c.source.startsWith('Telegram'))
+    // Keep the existing checkpoint format for running Telegram jobs. The same
+    // section workflow also protects long pasted, imported and extracted notes.
+    const body = cleanLinks(evidence.body, linkIndex(s))
     let assembled: string | undefined
-    if (telegramText && (p.telegramDraft || inputBytes(evidence.body) > 6000)) {
-      const body = cleanLinks(evidence.body, linkIndex(s))
+    if (p.telegramDraft || p.split || inputBytes(body) > 6000) {
       if (!body.trim()) throw Error('Missing evidence')
       const result = await organizeTelegram(run, body, p.telegramDraft)
       if (typeof result !== 'string')
-        return { ...p, telegramDraft: result, manualRetry: undefined, organizationKey: undefined }
+        return {
+          ...p,
+          digest: undefined,
+          completedDigest,
+          telegramDraft: result,
+          manualRetry: undefined,
+          organizationKey: undefined,
+        }
       assembled = result
-      if (assembled.length > 200000) throw Error('Source text limit')
     }
     const hits = await search(store, s, run, evidence.body.slice(0, 500), true)
     const request = organizationRequest(s, evidence, hits)
@@ -782,21 +844,44 @@ export async function processAI(
             body: sample(assembled, 6000),
             headings: p.telegramDraft!.headings,
           }
-    if (telegramText) {
-      while (inputBytes(input) > 14500 && input.labels.length) {
-        input.labels.pop()
-        request.labelSources.pop()
-      }
-      while (inputBytes(input) > 14500 && input.candidates.length) input.candidates.pop()
-    }
+    fitOrganizationInput(request, input)
     const out =
       assembled === undefined
-        ? await send('organize', input, organized)
+        ? await send('organize', input, organized).catch((error: unknown) => {
+            if (error instanceof ModelResponseError && error.reason === 'length') return null
+            throw error
+          })
         : {
-            ...(await send('organize', input, telegramMetadata)),
+            ...(await send('organize', input, telegramMetadata).catch((error: unknown) => {
+              if (!(error instanceof ModelResponseError)) throw error
+              // Keep the assembled passages for review even if the final title
+              // and classification could not be generated.
+              return {
+                title: '',
+                type: n.type,
+                folder: n.folder,
+                tags: n.tags,
+                summary: '',
+                review: false,
+                related: [],
+                candidate: '',
+                reason: '',
+              }
+            })),
             markdown: assembled,
             questions: [],
           }
+    // A truncated single response cannot be recovered by replaying the same
+    // request. Start the section workflow once on the next lease.
+    if (!out)
+      return {
+        ...p,
+        digest: undefined,
+        completedDigest,
+        split: true,
+        manualRetry: undefined,
+        organizationKey: undefined,
+      }
     // Retry only the version-checked save. Never rerun the model or carry
     // follow-up jobs from a rejected write into a newer library snapshot.
     for (let attempt = 0; attempt < 3; attempt++) {

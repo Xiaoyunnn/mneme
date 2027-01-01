@@ -1,6 +1,17 @@
+import { excerpt, inputBytes } from './long-telegram'
+import { ModelResponseError } from './job-errors'
 import type { Checkpoint } from './lease'
 import { z } from 'zod'
-import { type Capture, allowed, note, uid, type State, type Note, type Extract } from '../shared/core'
+import {
+  type Capture,
+  draftSchema,
+  allowed,
+  note,
+  uid,
+  type State,
+  type Note,
+  type Extract,
+} from '../shared/core'
 import { automatic, change, enabled, files, type Store, type Work } from './db'
 import { meter, type Provider, type Run } from './meter'
 import { analyzeImage, transcribe } from './extract/image'
@@ -154,7 +165,7 @@ export async function processExtraction(
         const text = await transcribe(run, bytes, page)
         return { ...p, pages: { ...p.pages, [page]: text } }
       }
-      result = { title: n.title || file.name, text: pdf.text }
+      result = { title: n.title || file.name.slice(0, 500), text: pdf.text }
     }
   }
   const { text, ...metadata } = result
@@ -164,7 +175,7 @@ export async function processExtraction(
   const id = uid()
   const file = { id, name: p.kind + '-' + n.id + '.txt', mime: 'text/plain' as const, size }
   const preview = utf8Prefix(clean, 6000)
-  const body = [
+  const previewBody = [
     n.body,
     metadata.author,
     metadata.published,
@@ -176,7 +187,9 @@ export async function processExtraction(
   const data = {
     ...n,
     title: metadata.title || n.title,
-    body,
+    // The full extraction is stored separately. Preserve a long caption
+    // intact when adding the preview would overflow the working note.
+    body: draftSchema.shape.body.safeParse(previewBody).success ? previewBody : n.body,
     allow: n.allow && !/#private\b/i.test(clean),
   }
   await guard()
@@ -222,32 +235,44 @@ const sectionSchema = z.object({ digest: z.string() })
 
 // Each paid section is checkpointed between leases. Reduce groups of digests
 // again when the complete set would not fit in the final organization request.
-export async function digestSection(run: Run, source: string, state: Digest = { offset: 0, parts: [] }) {
+export async function digestSection(
+  run: Run,
+  source: string,
+  state: Digest = { offset: 0, parts: [] },
+  feature: 'organize' | 'wiki' = 'organize',
+) {
   const input = state.level ?? source
   const remaining = input.slice(state.offset)
-  const prefix = utf8Prefix(remaining, 11000)
+  const prefix = excerpt(remaining, 11000)
   const boundary = prefix.lastIndexOf('\n\n')
   const chunk =
-    prefix.length < remaining.length && boundary > prefix.length / 2
-      ? prefix.slice(0, boundary + 2)
-      : prefix
+    prefix.length < remaining.length && boundary > prefix.length / 2 ? prefix.slice(0, boundary + 2) : prefix
   if (!chunk) throw Error('Empty section')
   const result = await run(
-    'organize',
+    feature,
     {
       task: 'section-only',
       section: state.parts.length + 1,
       text: chunk,
-      instruction: 'Return a concise digest under 400 characters, retaining page references.',
+      instruction:
+        feature === 'wiki'
+          ? 'Keep concise verbatim passages with their conditions, exceptions and conflicting claims.'
+          : 'Return a concise digest under 400 characters, retaining page references.',
     },
     sectionSchema,
-  )
-  if (!result.digest.trim() || Buffer.byteLength(result.digest) > 2000)
-    throw Error('Invalid section digest')
+  ).catch((error: unknown) => {
+    if (!(error instanceof ModelResponseError)) throw error
+    return { digest: '' }
+  })
+  // Keep usable digests intact. An empty result must not erase the passage.
   const offset = state.offset + chunk.length,
-    parts = [...state.parts, result.digest]
+    parts = [...state.parts, result.digest.trim() || chunk]
   if (offset < input.length) return { ...state, offset, parts }
   const joined = parts.join('\n\n')
-  if (Buffer.byteLength(joined) > 6000) return { offset: 0, parts: [], level: joined }
+  // If another reduction would make little progress, hand the complete result
+  // to the long-note organizer instead of paying for an unbounded loop.
+  const bytes = inputBytes(joined)
+  if (bytes > (feature === 'wiki' ? 15000 : 6000) && bytes < inputBytes(input) * 0.8)
+    return { offset: 0, parts: [], level: joined }
   return joined
 }

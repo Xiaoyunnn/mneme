@@ -24,13 +24,9 @@ export async function checkManualRetry(store: Store, key: string, ownReservation
   }
 }
 
-export async function cachedResponse(store: Store, key: string): Promise<unknown> {
-  const { data, error } = await store.db
-    .from('responses')
-    .select('value')
-    .eq('owner', store.o)
-    .eq('key', key)
-    .maybeSingle()
+export async function cachedResponse(store: Store, key: string, rev?: number): Promise<unknown> {
+  const query = store.db.from('responses').select('value').eq('owner', store.o).eq('key', key)
+  const { data, error } = await (rev === undefined ? query : query.eq('rev', rev)).maybeSingle()
   if (error) throw Error('Database unavailable')
   return data?.value
 }

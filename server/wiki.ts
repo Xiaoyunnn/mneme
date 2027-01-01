@@ -1,5 +1,14 @@
 import { z } from 'zod'
-import { allowed, draft, inCollection, normalize, uid, type Note, type State } from '../shared/core'
+import {
+  allowed,
+  draft,
+  draftSchema,
+  inCollection,
+  normalize,
+  uid,
+  type Note,
+  type State,
+} from '../shared/core'
 import { change, enabled, job, type Work } from './db'
 import type { Run } from './meter'
 
@@ -83,10 +92,10 @@ function newParagraphs(text: string, article: string) {
     .join('\n\n')
 }
 
-export async function createArticle(s: State, source: Note, run: Run, work: Work[]) {
+export async function createArticle(s: State, source: Note, run: Run, work: Work[], evidence = source.body) {
   if (!wikiEnabled(s, source) || !allowed(s, source) || source.type !== 'Knowledge') return s
-  const out = await run('wiki', { mode: 'create', title: source.title, source: source.body }, creation)
-  const title = out.title.trim()
+  const out = await run('wiki', { mode: 'create', title: source.title, source: evidence }, creation)
+  const title = draftSchema.shape.title.safeParse(out.title.trim()).data ?? source.title
   const markdown = newParagraphs(out.markdown.trim(), '')
   if (!out.certain || !title || !markdown) return s
   if (
@@ -169,7 +178,7 @@ export async function consolidate(s: State, a: Note, b: Note, run: Run) {
     const fresh = newParagraphs(addition, a.body)
     if (!fresh) return s
     const body = insertEvidence(a.body, out.quotes[0], fresh + '\n\n' + citation(b))
-    if (body) {
+    if (body && draftSchema.shape.body.safeParse(body).success) {
       return change(
         s,
         {

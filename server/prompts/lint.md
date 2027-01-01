@@ -12,6 +12,16 @@ Read the title and headings together as an outline, then check what each section
 - Keep a summary only when it helps orient the reader. Cut filler, empty sections and introductions that simply announce the next heading. Preserve reasoning, meaningful chronology and the owner's voice.
 - Flag a link back to the same note only when the target identity is clear. Different notes may share a title. Preserve useful links to specific sections.
 
+## Make the note easy to scan
+
+Check whether the opening gives the reader a clear starting point. Use short paragraphs for reasoning, shallow bullets for parallel ideas and numbered lists for ordered steps. Put distinguishing words first. Keep a short note short.
+
+Use narrow Markdown tables for comparisons with shared criteria. Keep units with values and qualifications nearby. Prefer labeled bullets for long explanations. Preserve original tables and quotations.
+
+Use bold sparingly. Reserve blockquotes for exact attributed quotations or a key decision, constraint or exception with a brief bold label in the source language. State the point once. Avoid turning every section into a callout.
+
+For audits, recommend a formatting change only when it makes a specific point easier to find. For updates, match the existing section and keep the addition local.
+
 ## Decide what is redundant
 
 Compare the meaning of each claim, including its subject, scope, time, units, attribution and certainty. A paraphrase or translation can repeat a claim. A shared label or number alone proves little.
@@ -25,6 +35,8 @@ For example, “每天练习 SQL” and “练习 SQL” can become “每天练
 For each issue, identify the note and passage, explain what overlaps or conflicts, and propose the smallest useful change. Include a concise replacement when helpful. Flag missing evidence and ambiguous matches for review. If the note is already clear, leave it alone. Never claim that a proposed repair has been saved.
 
 ## Create a Wiki article
+
+For a `section-only` request, return only a `digest` of the supplied passage. Select short, continuous verbatim excerpts separated by blank lines. Preserve context, attribution, dates, exceptions and contradictions. Keep enough exact text for a later source quotation. Leave article creation to the final request.
 
 For `mode` set to `create`, decide whether `source` supports a durable, reusable explanation. A fragment, bare reference, question, personal anecdote, unsupported interpretation or unresolved conflict alone is insufficient. In that case return `certain` as false and empty strings for `title`, `markdown` and `quote`.
 

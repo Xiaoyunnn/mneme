@@ -929,7 +929,7 @@ test('classification skips revoked or excluded notes and rejects invalid model t
   s.prefs.blocked = []
   await processAI(f.store, { ...task, epoch: task.epoch + 1 }, invalid)
   assert.equal(f.reservations.length, 0)
-  await assert.rejects(processAI(f.store, task, invalid), /Invalid response/)
+  await assert.rejects(processAI(f.store, task, invalid), /did not match the expected format/)
   assert.equal(f.state.notes[0].v, n.v)
 })
 
@@ -1885,6 +1885,106 @@ function longTelegram(text: string) {
   return { f: fixture(ready), task: work.find((job) => job.kind === 'ai')!.payload as AIJob, ready }
 }
 
+test('Retry reuses a nine-topic Telegram outline across prompt edits without a new outline charge', async () => {
+  const { f, task, ready } = longTelegram('样本。'.repeat(1000))
+  const headings = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬']
+  const retry = manualOrganizationRetry(ready, { ...task, organizationKey: 'old-outline' })!
+  const store = {
+    ...f.store,
+    db: {
+      ...f.store.db,
+      from(table: string) {
+        if (table !== 'responses') return f.store.db.from(table)
+        const filters: Record<string, unknown> = {}
+        const query = {
+          select: () => query,
+          eq(name: string, value: unknown) {
+            filters[name] = value
+            return query
+          },
+          maybeSingle() {
+            if (filters.key !== retry.organizationKey) return { data: null }
+            assert.deepEqual(filters, { owner: f.store.o, key: retry.organizationKey, rev: 1 })
+            return { data: { value: { headings } } }
+          },
+        }
+        return query
+      },
+    },
+  } as unknown as Store
+  let next = await processAI(store, retry, async () => assert.fail('Unexpected outline request'))
+  assert.deepEqual(next?.telegramDraft?.headings, headings)
+  assert.equal(f.reservations.length, 0)
+  assert.equal(next?.manualRetry, undefined)
+  const sections: string[] = []
+  while (next) {
+    next = await processAI(f.store, next, async (request, embedding) => {
+      const input = JSON.parse((request as { messages: { content: string }[] }).messages[1].content)
+      assert.deepEqual(input.headings, headings)
+      if (input.task === 'telegram-metadata') return provider(wikiFixture().organized)(request, embedding)
+      assert.equal(input.task, 'telegram-section')
+      sections.push(input.text)
+      return provider({ blocks: [{ topic: 9, markdown: input.text }] })(request, embedding)
+    })
+  }
+  assert.equal(sections.join(''), ready.notes[0].body)
+  assert.equal(f.state.notes[0].body, ['## 壬', ...sections].join('\n\n'))
+  assert.equal(f.settled, sections.length + 1)
+})
+
+test('Telegram assigns topic numbers after removing blank and repeated outline labels', async () => {
+  const { f, task } = longTelegram('示例。'.repeat(900))
+  const headings = [' 交易 ', '## 交易', '', 'Open interest', 'ＯＰＥＮ  Interest', '成交量']
+  const next = await processAI(f.store, task, provider({ headings }))
+  assert.deepEqual(next?.telegramDraft?.headings, ['交易', 'Open interest', '成交量'])
+})
+
+test('Oversized and malformed outlines retain every Telegram passage in order', async () => {
+  for (const output of [{ headings: ['长'.repeat(1200)] }, { headings: null }]) {
+    const { f, task, ready } = longTelegram('开始。' + '保留原文。'.repeat(600) + '结束。')
+    let next = await processAI(f.store, task, provider(output))
+    assert.deepEqual(next?.telegramDraft?.headings, [])
+    while (next) {
+      next = await processAI(f.store, next, async (request, embedding) => {
+        const input = JSON.parse((request as { messages: { content: string }[] }).messages[1].content)
+        assert.deepEqual(input.headings, [])
+        if (input.task === 'telegram-metadata') return provider(wikiFixture().organized)(request, embedding)
+        assert.equal(input.task, 'telegram-section')
+        return provider({ blocks: [{ topic: 1, markdown: input.text }] })(request, embedding)
+      })
+    }
+    assert.equal(f.state.notes[0].body.replaceAll('\n\n', ''), ready.notes[0].body)
+  }
+})
+
+test('Telegram outline fallback never bypasses budget failures', async () => {
+  const { f, task } = longTelegram('预算。'.repeat(900))
+  const store = { ...f.store, rpc: async () => 'block daily' } as unknown as Store
+  await assert.rejects(
+    processAI(store, task, async () => assert.fail('Unbudgeted call')),
+    /block daily/,
+  )
+})
+
+test('Unusable AI responses have distinct safe job errors and settle once', async () => {
+  for (const [value, truncated, message] of [
+    ['{"private":', true, 'AI output reached the token limit'],
+    ['{"private":', false, 'AI returned invalid JSON'],
+    [null, false, 'AI returned an empty response'],
+    ['{"private":true}', false, 'AI response did not match the expected format'],
+  ] as const) {
+    const { s } = wikiFixture()
+    s.prefs.classify = true
+    const task = job(s, 'classify', s.notes).payload as AIJob
+    const f = fixture(s)
+    await assert.rejects(
+      processAI(f.store, task, async () => ({ value, truncated, i: 50, c: 0, u: 20, r: 0 })),
+      (error: unknown) => jobError(error) === message,
+    )
+    assert.equal(f.settled, 1)
+  }
+})
+
 test('Long Telegram batches share an outline and assemble detailed Markdown with one final save', async () => {
   const { f, task, ready } = longTelegram(
     '缓存设置与价格变动。\n\nProduct cache details.\n\n'.repeat(760) + '尾声 60 seconds.',
@@ -2036,4 +2136,160 @@ test('unsupported card jobs finish with a draft and retry can save a supported c
   const saved = f.state
   await processAI(f.store, task, provider(output))
   assert.equal(f.state, saved)
+})
+
+test('A short readable article and a long document digest survive the old size cutoffs', async () => {
+  const text = '短文也能提供有用的上下文。'
+  const short = await article(
+    sampleUrl,
+    async () => ({
+      html: '<html><body><article><p>' + text + '</p></article></body></html>',
+    }),
+    dns,
+  )
+  assert.match(short.text, /短文/)
+  const s = capture(sampleUrl)
+  s.prefs.organize = true
+  const f = fixture(s)
+  await processExtraction(f.store, extraction(s), undefined, async () => ({
+    url: sampleUrl,
+    title: 'Test',
+    text: '示例'.repeat(1400),
+  }))
+  const digest = '摘要。'.repeat(260)
+  await processAI(f.store, f.work[0].payload as AIJob, async (request, embedding) => {
+    if (JSON.stringify(request).includes('Return a concise digest'))
+      return provider({ digest })(request, embedding)
+    assert(JSON.stringify(request).includes(digest))
+    return provider({ ...wikiFixture().organized, markdown: digest })(request, embedding)
+  })
+  assert.equal(f.state.notes[0].body, digest)
+  assert.equal(f.settled, 2)
+})
+
+test('Long web notes keep all passages and preserve failed sections for review', async () => {
+  const body = '前言。' + '正文段落。'.repeat(820) + '结尾。'
+  const s = capture(body)
+  s.prefs.organize = true
+  s.notes[0].tags = Array.from({ length: 200 }, (_, i) => 'x'.repeat(260) + i)
+  const f = fixture(s)
+  let next: AIJob | undefined = job(s, 'organize', s.notes).payload as AIJob
+  const passages: string[] = []
+  while (next) {
+    next = await processAI(f.store, next, async (request, embedding) => {
+      const input = JSON.parse((request as { messages: { content: string }[] }).messages[1].content)
+      assert(Buffer.byteLength(JSON.stringify(request)) <= 28500)
+      if (input.task === 'telegram-outline') return provider({ headings: [] })(request, embedding)
+      if (input.task === 'telegram-metadata') {
+        assert.deepEqual(input.labels, [])
+        return provider(wikiFixture().organized)(request, embedding)
+      }
+      assert.equal(input.task, 'telegram-section')
+      passages.push(input.text)
+      return provider(input.section === 2 ? null : { blocks: [{ topic: 0, markdown: input.text }] })(
+        request,
+        embedding,
+      )
+    })
+  }
+  assert.equal(passages.join(''), body)
+  assert.deepEqual(f.state.notes, s.notes)
+  const [review] = f.state.organizationReviews!
+  assert.deepEqual(review.flags, ['body'])
+  assert.equal(review.changes.body, passages.join('\n\n'))
+})
+
+test('A truncated single response switches to sections once and keeps them if metadata fails', async () => {
+  const { s, task, source } = wikiFixture()
+  const f = fixture(s)
+  let next = await processAI(f.store, task, async () => ({
+    value: '{',
+    i: 20,
+    c: 0,
+    u: 2304,
+    r: 0,
+    truncated: true,
+  }))
+  assert(next?.split)
+  next = await processAI(f.store, next, provider({ headings: [] }))
+  assert(next?.telegramDraft)
+  const markdown = source.body + ' Edited.'
+  next = await processAI(f.store, next, provider({ blocks: [{ topic: 0, markdown }] }))
+  assert(next)
+  await processAI(f.store, next, provider(null))
+  const [review] = f.state.organizationReviews!
+  assert.equal(review.changes.body, markdown)
+  assert.equal(review.changes.title, source.title)
+  assert.deepEqual(f.state.notes, s.notes)
+  assert.equal(f.settled, 4)
+})
+
+test('Oversized generated fields preserve current values and route the proposal to review', async () => {
+  const { s, source, organized, task } = wikiFixture()
+  source.title = 'a'.repeat(400)
+  const f = fixture(s)
+  await processAI(
+    f.store,
+    task,
+    provider({
+      ...organized,
+      title: 'x'.repeat(501),
+      folder: 'f'.repeat(301),
+      tags: ['t'.repeat(301)],
+      markdown: '文'.repeat(200001),
+    }),
+  )
+  const [review] = f.state.organizationReviews!
+  assert.deepEqual(review.flags, ['size', 'metadata'])
+  for (const field of ['title', 'folder', 'tags', 'body'] as const)
+    assert.deepEqual(review.changes[field], source[field])
+  assert.deepEqual(f.state.notes, s.notes)
+  const updated = dispatch(s, { op: 'save', id: source.id, v: source.v, data: { ...source, title: 'New' } })
+  assert(schema.safeParse(updated).success)
+  assert.equal(updated.notes[0].history[0].title, source.title)
+})
+
+test('Generated cards use bounded excerpts and oversized questions wait for retry', async () => {
+  const s = capture('Evidence. ' + '长篇。'.repeat(4000))
+  s.prefs.cards = true
+  const f = fixture(s)
+  await processAI(f.store, job(s, 'cards', s.notes).payload as AIJob, async (request, embedding) => {
+    const input = JSON.parse((request as { messages: { content: string }[] }).messages[1].content)
+    assert(input.excerpts)
+    assert(input.notes[0].includes('Evidence.'))
+    return provider({
+      supported: true,
+      requiresAll: false,
+      question: 'q'.repeat(3001),
+      answer: 'Evidence.',
+      quotes: ['Evidence.'],
+    })(request, embedding)
+  })
+  const [review] = f.state.cardReviews!
+  assert.deepEqual(review.flags, ['size'])
+  assert.equal(decideCard(f.state, review.id, 'approve', []), undefined)
+  assert(decideCard(f.state, review.id, 'retry', []))
+})
+
+test('Large Wiki creation uses every section, Wiki permissions and an exact original quote', async () => {
+  const { s, source, create } = wikiFixture()
+  s.prefs.organize = false
+  source.body += '中文。'.repeat(2400)
+  const f = fixture(s)
+  let next: AIJob | undefined = job(s, 'wiki', [source]).payload as AIJob
+  const sections: string[] = []
+  while (next) {
+    next = await processAI(f.store, next, async (request, embedding) => {
+      const input = JSON.parse((request as { messages: { content: string }[] }).messages[1].content)
+      if (input.task === 'section-only') {
+        sections.push(input.text)
+        return provider({ digest: input.text.slice(0, 80) })(request, embedding)
+      }
+      assert(input.source.includes(create.quote))
+      return provider(create)(request, embedding)
+    })
+  }
+  assert.equal(sections.join(''), source.body)
+  assert.equal(f.state.notes[0].folder, 'Wiki')
+  assert(f.reservations.every((r) => r.f === 'wiki'))
 })

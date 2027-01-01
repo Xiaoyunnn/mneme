@@ -49,7 +49,7 @@ export async function drain(store: Store, limit: number = indexConcurrency, prov
               'pages' in progress
                 ? 'Transcribed ' + Object.keys(progress.pages ?? {}).length + ' scanned pages'
                 : progress.telegramDraft
-                  ? `Organized ${progress.telegramDraft.sections.length} of ${progress.telegramDraft.count} Telegram sections`
+                  ? `Organized ${progress.telegramDraft.sections.length} of ${progress.telegramDraft.count} note sections`
                   : 'digest' in progress
                     ? 'Summarized a source section'
                     : undefined

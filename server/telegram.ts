@@ -79,7 +79,6 @@ export function finishTelegramBatch(s: State, work: Work[], token: string) {
     return updated
   }
   const data = draft(raw.replace(/^\/save(?:@\w+)?(?:\s+|$)/, ''))
-  data.tags = [...new Set(data.tags.filter((tag) => tag.length <= 300))].slice(0, 200)
   const saved = change(
     next,
     {

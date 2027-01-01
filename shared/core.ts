@@ -34,7 +34,8 @@ const str = z.string(),
   id = z.uuid(),
   num = z.number().int(),
   flag = z.boolean(),
-  labels = str.max(300).array().max(200)
+  maxLabels = 200,
+  labels = str.max(300).array().max(maxLabels)
 export const fileSchema = z.object({
   id,
   name: str.max(600),
@@ -62,7 +63,9 @@ export function draft(body: string = '', folder: string = 'Inbox'): Draft {
     body,
     folder,
     type: 'Knowledge',
-    tags: [...body.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((x: RegExpExecArray) => x[1]),
+    tags: [...new Set([...body.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((x) => x[1]))]
+      .filter((tag) => labels.element.safeParse(tag).success)
+      .slice(0, maxLabels),
     aliases: [],
     allow: !/#private\b/i.test(body),
     policy: 'Selective',
@@ -190,7 +193,7 @@ export const organizationReview = z.object({
   target: id,
   v: num,
   epoch: num,
-  flags: z.enum(['title', 'body', 'number', 'code']).array(),
+  flags: z.enum(['title', 'body', 'number', 'code', 'metadata', 'size']).array(),
   changes: draftSchema.pick({ title: true, body: true, folder: true, tags: true, type: true, policy: true }),
   sources: z.object({ id, v: num }).array(),
   labels: id.array(),
@@ -206,7 +209,7 @@ export const cardReview = z.object({
   type: z.enum(types),
   question: str,
   answer: str,
-  flags: z.enum(['support', 'number', 'sources', 'quote', 'incomplete']).array(),
+  flags: z.enum(['support', 'number', 'sources', 'quote', 'incomplete', 'size']).array(),
   sources: z.object({ id, v: num, quote: str }).array().min(1).max(10),
 })
 export type CardReview = z.infer<typeof cardReview>
@@ -653,7 +656,13 @@ function check(
 function revise(n: Note, data: Draft, author: string, now: number, refs: string[] = n.captures) {
   n.history.push(version.parse(n))
   const aliases = [...data.aliases]
-  if (n.title && n.title !== data.title && !aliases.includes(n.title)) aliases.push(n.title)
+  if (
+    n.title &&
+    n.title !== data.title &&
+    !aliases.includes(n.title) &&
+    labels.safeParse([...aliases, n.title]).success
+  )
+    aliases.push(n.title)
   Object.assign(n, draftSchema.parse(data), { author, at: now, v: n.v + 1, captures: refs, aliases })
 }
 // Resolve links before removing the targets. Keep the visible label, including

@@ -753,8 +753,9 @@ test.describe('Reader organization', () => {
     await expect(p.getByLabel('Question language')).toHaveValue('中文')
     expect(n.body).toBe('Updated note 45%')
     review.id = uid()
-    s.organizationReviews = [review]
+    s.organizationReviews = [{ ...review, flags: ['metadata', 'number'] }]
     await p.getByRole('button', { name: 'Refresh' }).click()
+    await expect(panel).toContainText('exceeded storage limits')
     await panel.getByRole('button', { name: 'Approve organization' }).click()
     await expect(panel).toHaveCount(0)
     await expect(p).toHaveURL(/\/settings$/)
@@ -896,9 +897,10 @@ test.describe('Drafts and note identity', () => {
     await expect(panel).toContainText(other.body)
     await panel.getByText('Approve card').click()
     await expect(panel).toHaveCount(0)
-    s.cardReviews = [{ ...review, id: uid() }]
+    s.cardReviews = [{ ...review, id: uid(), flags: ['size'], question: '问题'.repeat(1501) }]
     await p.goto('http://127.0.0.1:5175/library/' + n.id)
-    await expect(panel).toContainText(review.question)
+    await expect(panel).toContainText('exceeds the card size limit')
+    await expect(panel.getByText('Approve card')).toBeDisabled()
     await expect(panel.getByRole('link')).toHaveCount(0)
     p.once('dialog', (dialog: Dialog) => dialog.accept())
     await panel.getByText('Disapprove and retry').click()

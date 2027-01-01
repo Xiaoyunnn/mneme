@@ -11,6 +11,7 @@ const reasons = {
   number: 'A number in the answer is missing from the quoted evidence.',
   sources: 'The question may not require every selected note.',
   quote: 'The quotes did not match the selected notes. Missing passages use the full source note.',
+  size: 'The question or answer exceeds the card size limit. Retry to get a shorter card.',
   incomplete: 'The question or answer is blank. Retry to get a complete card.',
 }
 
@@ -73,7 +74,7 @@ export function CardDraft({
           <div className="suggestion-actions">
             <AsyncButton
               className="primary"
-              disabled={busy || review.flags.includes('incomplete')}
+              disabled={busy || review.flags.includes('incomplete') || review.flags.includes('size')}
               onAction={() => decide('approve')}
             >
               Approve card

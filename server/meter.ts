@@ -1,5 +1,5 @@
 import { cachedResponse, checkManualRetry, recoverRequest, reservationGraceMs } from './ai-cache'
-import { IndexTargetChanged, ModelRequestError, ReservationConflict } from './job-errors'
+import { IndexTargetChanged, ModelRequestError, ModelResponseError, ReservationConflict } from './job-errors'
 import { z } from 'zod'
 import { resolution } from '../shared/usage'
 import { allowed, note, type Kind, type Note, type State } from '../shared/core'
@@ -45,8 +45,8 @@ const maximum = {
   index: 0,
 }
 export type Price = { input: number; output: number; cached: number; version: string; model: string }
-type Result = { value: unknown; i: number; c: number; u: number; r: number }
-type Settlement = Omit<Result, 'value'> & { k: string; failed: boolean }
+type Result = { truncated?: boolean; value: unknown; i: number; c: number; u: number; r: number }
+type Settlement = Omit<Result, 'value' | 'truncated'> & { k: string; failed: boolean }
 
 export function unresolvedReservation(
   row: { at: string; status: string; held: number },
@@ -116,6 +116,7 @@ export const openAI: Provider = async (body: object, embedding: boolean) => {
   const data = await response.json(),
     usage = data.usage
   return {
+    truncated: !embedding && data.choices[0].finish_reason === 'length',
     value: embedding ? data.data[0].embedding : data.choices[0].message.content,
     i: z.int().parse(usage.prompt_tokens),
     c: usage.prompt_tokens_details?.cached_tokens ?? 0,
@@ -237,6 +238,21 @@ export function meter(
       ? (textBytes + 512 + p.vision_max_tokens) * p.input + cap * p.output
       : bound(body, p, cap)
     if (!Number.isSafeInteger(reservation)) throw Error('Verify model pricing')
+    // A prompt edit changes the request hash. Only reuse the failed job's own
+    // outline, on the same revision, never its section or final note output.
+    if (
+      cached === undefined &&
+      manual &&
+      checks.previousKey &&
+      checks.previousKey !== keyFor(checked) &&
+      typeof content === 'object' &&
+      content &&
+      'task' in content &&
+      content.task === 'telegram-outline'
+    ) {
+      const saved = schema.safeParse(await cachedResponse(store, checks.previousKey, checked))
+      if (saved.success && (await guard()) === checked) return saved.data
+    }
     if (cached !== undefined) {
       await guard()
       return schema.parse(cached)
@@ -277,9 +293,7 @@ export function meter(
         }
         throw Error(status + ' · see AI usage')
       }
-      throw Error(
-        organization ? 'Library changed during organization' : 'Library changed during indexing',
-      )
+      throw Error(organization ? 'Library changed during organization' : 'Library changed during indexing')
     }
     const retries = manual ? 0 : Math.max(0, Math.min(2, Number(env.AI_MAX_RETRIES ?? 2)))
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -319,10 +333,17 @@ export function meter(
         throw Error('Model unavailable · use keyword search or manual editing')
       }
       const { i, c, u, r } = result
-      const parsed = schema.safeParse(embedding ? result.value : safeJSON(result.value))
-      await settle(store, { k, i, c, u, r, failed: !parsed.success })
+      const value = embedding ? result.value : safeJSON(result.value)
+      const parsed = schema.safeParse(value)
+      await settle(store, { k, i, c, u, r, failed: !!result.truncated || !parsed.success })
       const current = await guard()
-      if (!parsed.success) throw Error('Invalid response')
+      if (result.truncated) throw new ModelResponseError('length')
+      if (!parsed.success) {
+        if (!embedding && u >= cap) throw new ModelResponseError('length')
+        if (result.value == null || (typeof result.value === 'string' && !result.value.trim()))
+          throw new ModelResponseError('empty')
+        throw new ModelResponseError(value === undefined ? 'json' : 'schema')
+      }
       await store.db
         .from('responses')
         .upsert({ owner: o, key: keyFor(current), rev: current, value: parsed.data })
@@ -336,7 +357,7 @@ function safeJSON(v: unknown) {
   try {
     return typeof v === 'string' ? JSON.parse(v) : v
   } catch {
-    return null
+    return undefined
   }
 }
 export type Run = ReturnType<typeof meter>

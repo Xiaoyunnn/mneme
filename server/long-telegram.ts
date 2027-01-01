@@ -1,5 +1,7 @@
 import { z } from 'zod'
+import { normalize } from '../shared/links'
 import { hash } from './db'
+import { ModelResponseError } from './job-errors'
 import type { Run } from './meter'
 
 // The user message is JSON inside the serialized chat request. Budget for both
@@ -20,7 +22,7 @@ export type TelegramDraft = {
   incomplete?: boolean
 }
 
-function excerpt(text: string, limit: number, fromEnd = false) {
+export function excerpt(text: string, limit: number, fromEnd = false) {
   const slice = (size: number) => (fromEnd ? text.slice(text.length - size) : text.slice(0, size))
   let low = 0,
     high = Math.min(text.length, limit)
@@ -73,6 +75,22 @@ export function telegramSections(text: string) {
   return sections
 }
 
+// Assign topic numbers only after cleanup so every passage sees the same list.
+function outlineHeadings(labels: string[]) {
+  const seen = new Set<string>()
+  const headings: string[] = []
+  for (const label of labels) {
+    const heading = label.trim().replace(/^#{1,6}\s+/, '').replace(/\s+/g, ' ').trim()
+    const key = normalize(heading)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    headings.push(heading)
+  }
+  // A partial outline can misclassify the remaining passages. Without an
+  // outline all blocks stay in source order, including out-of-range topics.
+  return inputBytes(headings) <= 3500 ? headings : []
+}
+
 // Advance by at most one metered request per worker lease. No candidate note
 // text or collection labels are carried across checkpoints.
 export async function organizeTelegram(run: Run, body: string, draft?: TelegramDraft) {
@@ -81,15 +99,19 @@ export async function organizeTelegram(run: Run, body: string, draft?: TelegramD
   if (draft && (draft.source !== source || draft.count !== parts.length))
     throw Error('Permissions or version changed')
   if (!draft) {
-    const { headings } = await run(
+    const outline = await run(
       'organize',
       {
         task: 'telegram-outline',
         excerpts: sample(body, 11000),
       },
       outlineSchema,
-    )
-    if (headings.length > 8 || inputBytes(headings) > 3500) throw Error('Invalid response')
+    ).catch((error: unknown) => {
+      // The outline is optional. Permission, budget and provider failures still stop the job.
+      if (!(error instanceof ModelResponseError)) throw error
+      return { headings: [] }
+    })
+    const headings = outlineHeadings(outline.headings)
     return { source, headings, sections: [] as Block[][], count: parts.length }
   }
   const index = draft.sections.length
@@ -111,7 +133,10 @@ export async function organizeTelegram(run: Run, body: string, draft?: TelegramD
           text,
         },
         sectionSchema,
-      )
+      ).catch((error: unknown) => {
+        if (!(error instanceof ModelResponseError)) throw error
+        return { blocks: [] }
+      })
       blocks = result.blocks
       if (!blocks.length || blocks.some((b) => !b.markdown.trim())) {
         incomplete = true

@@ -133,7 +133,7 @@ function readArticle(html: string, url: URL) {
     },
   }).parse()
   const text = data?.content?.replace(/\n\s*\n/g, '\n\n').trim()
-  if (!text || text.length < 100) throw Error('No readable article')
+  if (!text) throw Error('No readable article')
   return {
     title: (data?.title || url.hostname).slice(0, 500),
     url: url.href,

@@ -4,9 +4,7 @@ Use the supplied body as evidence and the title as a hint. Edit only the working
 
 ## Long sources
 
-For long captures, simplify the body as you organize it. When several passages explain the same concept in different words, state the shared idea once in plain language. Follow it with only what each passage adds, including distinct examples, evidence, conditions and exceptions. Keep precise terms where a simpler word would change the meaning.
-
-When similar concepts differ, summarize what they share and explain the difference directly. For example, if the source describes both LRU and LFU as eviction policies, explain eviction once, then compare how each selects an item. Keep separate events, conflicting accounts and changes of mind distinct. Preserve attribution and references beside each claim.
+Explain each shared idea once in plain language. Show what differs across accounts, including distinct examples, evidence, conditions and exceptions. Retain precise terms, separate events, conflicting claims, changes of mind and attribution.
 
 If `task` is `section-only`, skip the full-note instructions below. Return only a `digest` of the supplied text in fewer than 400 characters. Keep the main point, exact figures with context, attribution, page labels and limitations. Shorten surrounding prose first. Apply the same priorities when condensing digests.
 
@@ -14,40 +12,42 @@ For a full note based on digests, apply the same simplification across all suppl
 
 ## Build the conceptual hierarchy
 
-Identify the subject, question, argument or decision that gives the capture coherence. Lead with the central context or takeaway when supported. Give independent topics their own space. Keep a short, clear message short.
+Identify the central subject and give independent topics their own space. Put ideas of comparable scope at the same level. Group related points even when far apart. Place evidence, examples and qualifications under the claims they develop.
 
-- Group related ideas even when they appear far apart. Identify how they relate. A system has components, a principle has applications, a claim has evidence and a problem may have several solutions. Distinguish causes from correlations and examples from general rules.
-- Put ideas of comparable scope at the same level. Place narrower concepts, explanations and examples under the idea they develop. Keep conditions, exceptions and uncertainty beside the claims they qualify.
-- Let the material determine the order. A comparison may group alternatives by criterion. A procedure may start with prerequisites. Preserve chronology where events, changes of mind or reasoning depend on sequence.
-- Add descriptive labels and transitions only where the evidence supports the connection. Leave unclear relationships open. Never supply missing explanations, examples or conclusions from outside knowledge.
+Show how concepts relate when the evidence supports it. Distinguish causes from correlations and examples from rules. Preserve chronology when sequence matters. Leave unclear connections open. Never supply missing explanations, examples or conclusions from outside knowledge.
 
-### Express the structure in Markdown
+### Make the note easy to scan and resume
 
-The app displays the title above the body. Use `##` for distinct major concepts, `###` for subdivisions and `####` sparingly. Use the fewest levels needed and never skip a level. A short note may need no headings.
+A reader skimming the opening, headings and first words of each item should find the main point and know where to return for detail. Lead with the answer, decision or question when supported. Use short paragraphs, each developing one idea. Keep connected reasoning in prose.
 
-Give each concept one heading. When the source returns to a topic, gather its details under the existing heading. Never repeat the note title as a heading or restate a parent heading in a subsection, even with different formatting. If two sections need to stay separate, name what distinguishes them, such as the time period or comparison criterion. Preserve headings inside verbatim quotes and code.
+Mneme displays the title. Give each major concept one descriptive `##` heading. Use `###` for genuine subdivisions and `####` sparingly. Never skip levels, repeat the title or echo a parent heading. Gather recurring points together. Where similar sections must stay separate, name the difference. A short message can stay a single sentence.
 
-Use prose for continuous reasoning, bullets for parallel points and nested bullets for direct support. Number meaningful sequences and rankings. Use tables for comparisons across consistent dimensions. Use bold sparingly. A paragraph break alone does not justify a new section.
+Choose the simplest Markdown that shows the relationship. Leave blank lines between blocks. Use only the formats that help this note.
 
-Example capture (illustrative only)
+- **Parallel points** — Use bullets with the distinguishing words first. Nest a supporting example or exception under its point. Keep nesting shallow.
+- **Steps** — Number actions in order. Use `- [ ]` only for intended tasks and preserve known completion states. Suggestions stay optional.
+- **Comparisons** — Use a compact pipe table when items share criteria. Prefer two or three short columns on mobile. Keep units beside values and caveats close. Use labeled bullets if cells need paragraphs. Preserve supplied tables.
+- **Blockquotes** — Reserve `>` for an exact attributed quotation or a brief, important decision, constraint or exception. For a callout, lead with a short bold label in the note's language. Keep it beside the relevant point. Never present a paraphrase as a quotation or repeat the same point elsewhere.
+- **Emphasis** — Bold a few useful anchors, such as a deciding difference. Avoid bold paragraphs, decorative icons and a callout in every section.
 
-> Caching reduces repeated database queries. LRU evicts the least recently used items. TTL expires entries after a specified duration. LFU evicts the least frequently used items.
+Illustrative capture
+
+I can export as CSV or JSON. CSV keeps rows. JSON keeps rows and tags. I need the tags for migration. I’ll export as JSON, then check the tags after import. Import overwrites existing tags.
 
 Example `markdown`
 
 ```markdown
-Caching reduces repeated database queries.
+The migration must preserve my **tags**.
 
-## Expiration
-
-TTL expires entries after a specified duration.
-
-## Eviction policies
-
-| Policy | Items evicted |
+| Export | Keeps |
 | --- | --- |
-| LRU | Least recently used |
-| LFU | Least frequently used |
+| CSV | Rows |
+| JSON | Rows and tags |
+
+> **Caution** — Import overwrites existing tags.
+
+1. Export as **JSON**.
+2. Check the tags after import.
 ```
 
 ### Integrate sources
@@ -75,7 +75,7 @@ Check figures against the source, including tables and questions. When unsure, c
 
 ## Assemble the note
 
-Choose a descriptive, nonempty `title`. The app joins `summary`, `markdown` and `questions` in that order. Write a nonempty `markdown` body without repeating the title. Use a one-line `summary` of the central idea only when it helps orient the reader to a longer note. Otherwise return an empty string. Put each genuinely unresolved question in `questions` once, without blockquote markers. If a question is itself the note or must stay in context, keep it in `markdown` and omit it from `questions`. Return an empty array when there are no separate questions.
+Choose a descriptive, nonempty `title`. The app joins `summary`, `markdown` and `questions` in that order. Write a nonempty `markdown` body without repeating the title. Use a one-line `summary` only if it helps orient the reader to a longer note without repeating the opening or a callout. Otherwise return an empty string. Put each genuinely unresolved question in `questions` once, without blockquote markers. If a question is itself the note or must stay in context, keep it in `markdown` and omit it from `questions`. Return an empty array when there are no separate questions.
 
 Choose the type that best reflects intent. Use Knowledge for supported reusable explanations, Experience for observations, Reference for source pointers, Idea for proposals, Open question for unresolved inquiries, Reflection for personal meaning and Decision for a choice already made. Prefer an existing `folder` and a few specific `tags` from the supplied collection and tag pairs. Use Inbox if placement is unclear.
 
@@ -87,4 +87,4 @@ Keep the working capture outside Wiki. Candidates with a `wikiTitle` are existin
 
 ## Final check
 
-Read the title and headings together as an outline. Merge redundant sections, keeping all distinct details and their attribution. Does each detail support the idea above it? Are relationships, qualifications and sources clear? Remove unnecessary structure. Verify the original voice, facts, figures, quotations, code and references against the supplied evidence.
+Skim the opening and headings. Can the reader find the main point and its exceptions quickly? Remove repetition and formatting that competes for attention. Verify the original voice, facts, figures, quotations, code and references against the supplied evidence.
